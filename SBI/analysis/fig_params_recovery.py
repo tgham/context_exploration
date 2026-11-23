@@ -14,11 +14,13 @@ import argparse
 
 
 # Parameters Config
+# Order matters: with grid_shape(), the weights land together on the bottom row
+# (4 params -> 2x2, 5 params with free temp -> 2x3).
 PARAMS = [
-    'temp',
     'lapse',
+    'horizon',
+    'temp',
     'aligned_weight','orthogonal_weight',
-    'horizon'
 ]
 
 # Discrete (categorical) params. These are recovered as a modal category rather
@@ -37,7 +39,7 @@ PARAM_DISPLAY_NAMES = {
 }
 
 # Plot Settings
-N_COLS = 3 
+PANEL_SIZE = 2.6 # inches per (square) panel; grid shape set by grid_shape()
 MAX_POINTS = 2000 # Downsample for plotting speed if N is huge
 
 # ==========================================
@@ -65,6 +67,28 @@ STYLE = {
 # ==========================================
 # 3. CORE FUNCTIONS
 # ==========================================
+
+def grid_shape(n):
+    """Near-square grid for n panels: 1-3 -> one row; otherwise ceil(sqrt(n))
+    columns (4 -> 2x2, 5-6 -> 2x3, 7-9 -> 3x3)."""
+    if n <= 3:
+        return 1, max(n, 1)
+    ncols = int(np.ceil(np.sqrt(n)))
+    return int(np.ceil(n / ncols)), ncols
+
+
+def available_params(df, params):
+    """Params with recovery columns in the CSV. Fixed (non-inferred) params have
+    no gt_/mu_ columns, so they drop out here rather than leaving blank panels."""
+    keep = []
+    for p in params:
+        rec_col = f"mode_{p}" if (p in DISCRETE_PARAMS and f"mode_{p}" in df.columns) else f"mu_{p}"
+        if f"gt_{p}" in df.columns and rec_col in df.columns:
+            keep.append(p)
+        else:
+            print(f"Skipping '{p}': no recovery columns (fixed param?)")
+    return keep
+
 
 def load_data(csv_path):
     """Loads the recovery details CSV."""
@@ -142,11 +166,13 @@ def plot_recovery_grid(df, params, output_path):
     """
     Generates a publication-quality grid of True vs. Recovered parameters.
     """
-    n_params = len(params)
-    n_rows = int(np.ceil(n_params / N_COLS))
+    params = available_params(df, params)
+    n_rows, n_cols = grid_shape(len(params))
 
-    # Calculate figure size: PLOS width is ~7.5 inches. 
-    fig, axes = plt.subplots(n_rows, N_COLS, figsize=(7.5, n_rows * 2.6), dpi=300)
+    # Calculate figure size: PLOS width is ~7.5 inches.
+    fig, axes = plt.subplots(n_rows, n_cols,
+                             figsize=(min(7.5, PANEL_SIZE * n_cols), n_rows * PANEL_SIZE),
+                             dpi=300, squeeze=False)
     axes = axes.flatten()
 
     for i, param in enumerate(params):
@@ -248,7 +274,7 @@ def plot_recovery_grid(df, params, output_path):
         ax.spines['right'].set_visible(False)
 
     # Hide empty subplots
-    for j in range(i + 1, len(axes)):
+    for j in range(len(params), len(axes)):
         axes[j].axis("off")
 
     plt.tight_layout()
@@ -270,7 +296,7 @@ if __name__ == "__main__":
         parser.add_argument("--n1_pre", type = int, default = 20000, help = "Simulations for pretraining/Round 1")
         parser.add_argument("--n2", type = int, default = 15000, help = "Simulations for SNPE Round 2")
         parser.add_argument("--n_samples", type = int, default = 10000, help = "BAMCP samples")
-        parser.add_argument("--method", type = str, default = '2_step', help = "SBI method")
+        parser.add_argument("--method", type = str, default = 'e2e', help = "SBI method")
         args = parser.parse_args()
 
         # --- Directory Setup ---
