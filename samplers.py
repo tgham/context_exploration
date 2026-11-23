@@ -325,21 +325,26 @@ class GridSampler:
 
         return posterior_mean_mdp
 
+    ## map p(success) (i.e. p(low cost)) to the expected cell value in task units
+    ##   rewards (low=1, high=0): p;  costs (low=0, high=-1): p-1;  both (low=1, high=-1): 2p-1
+    def _expected_value(self, p):
+        return p * self.low_cost + (1 - p) * self.high_cost
+
     def posterior_mean_val(self):
 
-        ## get posterior mean grid
+        ## get posterior mean grid (of p(success))
         posterior_mean_mdp = self.mean_mdp()
 
-        ## get the cost of each path under the posterior mean (weighted by arm_weight)
+        ## get the expected value of each path under the posterior mean (weighted by arm_weight)
         t = self.env.trial
         path_costs = []
         for path_id in range(self.env.n_afc):
             path = posterior_mean_mdp.path_states[t][path_id]
             path_weight_idx = posterior_mean_mdp.path_weights[t][path_id]
             try:
-                weighted_costs = [float(posterior_mean_mdp.costs[x, y]) * posterior_mean_mdp.sim_weight_map[path_weight_idx[k]] for k, (x, y) in enumerate(path)]
+                weighted_costs = [self._expected_value(float(posterior_mean_mdp.costs[x, y])) * posterior_mean_mdp.sim_weight_map[path_weight_idx[k]] for k, (x, y) in enumerate(path)]
             except:
-                weighted_costs = [float(posterior_mean_mdp.costss[t][x, y]) * posterior_mean_mdp.sim_weight_map[path_weight_idx[k]] for k, (x, y) in enumerate(path)]
+                weighted_costs = [self._expected_value(float(posterior_mean_mdp.costss[t][x, y])) * posterior_mean_mdp.sim_weight_map[path_weight_idx[k]] for k, (x, y) in enumerate(path)]
             path_costs.append(sum(weighted_costs))
 
         posterior_mean_Q = np.array(path_costs)
@@ -362,7 +367,7 @@ class GridSampler:
         for path_id in range(self.env.n_afc):
             path = np.array(posterior_mean_mdp.path_states[t][path_id], dtype=int)
             path_weight_idx = posterior_mean_mdp.path_weights[t][path_id]
-            state_vals = posterior_mean_mdp.costs[path[:, 0], path[:, 1]].astype(float)
+            state_vals = self._expected_value(posterior_mean_mdp.costs[path[:, 0], path[:, 1]].astype(float))
             arm_vals[path_id] = np.bincount(path_weight_idx, weights=state_vals, minlength=2)
 
         return arm_vals
