@@ -371,12 +371,12 @@ class MonteCarloTreeSearch_AFC(MonteCarloTreeSearch):
     def rollout_policy(self):
 
         ### greedy: take the path with the highest (weighted) reward under the sampled MDP; first max on ties
-        path_rewards = self.env.weighted_path_costs(self.env.trial)
-        ro_action = path_rewards.index(max(path_rewards))
+        # path_rewards = self.env.weighted_path_costs(self.env.trial)
+        # ro_action = path_rewards.index(max(path_rewards))
 
         
         ### RANDOM: randomly choose between the paths
-        # ro_action = random.choice(range(self.n_afc))
+        ro_action = random.choice(range(self.n_afc))
 
         return ro_action
     
