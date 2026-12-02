@@ -95,8 +95,8 @@ def plot_RPE(RPE, ax, title=None, cbar = False):
 
 ## plot path between two points
 def plot_traj(trajs, ax, expt='AFC',title=None, path_colours = ['blue',
+                   'orange',
                 'green',
-                   'orange'
                    ]):
     
     ## plot direct and optimal trajectories using different markers
