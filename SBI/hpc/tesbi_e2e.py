@@ -178,6 +178,10 @@ FIXED_PARAMS = {
     # 'lapse': 0,  # override for now
     }
 
+# Default fixed temp; a run at any other --temp gets a `_temp<temp>` dir suffix
+# (matching retemp.py's default output name).
+DEFAULT_TEMP = FIXED_PARAMS["temp"]
+
 # Experiment Structure (expt 3: 32 cities × 1 day × 4 trials = 128 binary choices)
 HYPERPARAMS = {
     "n_trials": 4,
@@ -639,13 +643,17 @@ def _sample_env_ids(n: int, seed: int = 0) -> List[int]:
     return [int(_env_id_for_pid(id_mapping, pids[i % len(pids)])) for i in range(n)]
 
 
-def worker_simulate(i, omega, env_id, seed_offset=0):
+def worker_simulate(i, omega, env_id, seed_offset=0, fixed_params=None):
     """
     Simulate one parameter set on the assigned env set.
     Returns (raw, fields): the per-trial raw matrix and its column names.
-    Called by joblib Parallel — must be a top-level function.
+    Called by joblib Parallel — must be a top-level function. `fixed_params` is
+    passed explicitly so CLI overrides (--temp, --n_samples) made in the parent
+    process reach the workers.
     """
     params = untransform(omega)
+    if fixed_params is not None:
+        params.update(fixed_params)
     envs = _load_env_objects_cached(int(env_id))
     return simulate_data(params, envs, seed=seed_offset + i)
 
@@ -659,7 +667,8 @@ def _parallel_simulate(omegas: torch.Tensor, seed_offset: int = 0) -> Tuple[List
     print(f"  Launching parallel simulation ({n} sims, {N_JOBS} workers, "
           f"{len(set(env_ids))} unique env_ids)...")
     tasks = [
-        delayed(worker_simulate)(int(i), omegas[i].clone(), int(env_ids[i]), int(seed_offset))
+        delayed(worker_simulate)(int(i), omegas[i].clone(), int(env_ids[i]), int(seed_offset),
+                                 dict(FIXED_PARAMS))
         for i in range(n)
     ]
     results = Parallel(n_jobs=N_JOBS, verbose=1)(tasks)
@@ -831,12 +840,18 @@ def _extend_dataset(prior, n_existing: int, n_total: int, src_dir: Path) -> None
     print(f"  [Extend] Saved {n_total} sims -> {DATA_PATH}")
 
 
+def _run_dir_name(n_sims: int, n_samples: int, temp: float) -> str:
+    """Default run dir name; non-default temps get a `_temp<temp>` suffix."""
+    name = f"{n_sims}_sims_{n_samples}_samples"
+    return name if temp == DEFAULT_TEMP else f"{name}_temp{temp}"
+
+
 def _maybe_extend(args, prior, force: bool) -> None:
     """If --extend_from is set and this run's dataset isn't built yet (or force),
     build it from the smaller run's dataset."""
     if args.extend_from is None or (DATA_PATH.exists() and not force):
         return
-    src_dir = ART_DIR / f"{args.extend_from}_sims_{args.n_samples}_samples"
+    src_dir = ART_DIR / _run_dir_name(args.extend_from, args.n_samples, args.temp)
     _extend_dataset(prior, args.extend_from, args.n_sims, src_dir)
 
 
@@ -1164,6 +1179,12 @@ def main():
 
     parser.add_argument("--n_samples", type=int, default=FIXED_PARAMS["n_samples"],
                         help="BAMCP MCTS rollouts per decision (samples per simulated model)")
+    parser.add_argument("--temp", type=float, default=DEFAULT_TEMP,
+                        help="Fixed softmax temperature for simulation/recovery/PPC. A non-default "
+                             "value uses run dir <n_sims>_sims_<n_samples>_samples_temp<temp> "
+                             "(e.g. a dataset produced by retemp.py --pipeline e2e).")
+    parser.add_argument("--run_dir", type=str, default=None,
+                        help="Run dir name under SBI/outputs/e2e/ (overrides the default name)")
     parser.add_argument("--density", choices=["nsf", "maf", "mdn"], default="nsf",
                         help="Density estimator when there are no discrete params (SNPE)")
 
@@ -1185,7 +1206,8 @@ def main():
     global RUN_DIR, DATA_PATH, COLUMNS_PATH, OMEGA_PATH
     global POSTF_PATH, RECOVERY_CSV, POST_SUMMARY_CSV
     FIXED_PARAMS["n_samples"] = args.n_samples
-    RUN_DIR = ART_DIR / f"{args.n_sims}_sims_{args.n_samples}_samples"
+    FIXED_PARAMS["temp"] = args.temp
+    RUN_DIR = ART_DIR / (args.run_dir or _run_dir_name(args.n_sims, args.n_samples, args.temp))
     RUN_DIR.mkdir(parents=True, exist_ok=True)
     DATA_PATH = RUN_DIR / "sim_data.npy"
     COLUMNS_PATH = RUN_DIR / "sim_columns.json"
