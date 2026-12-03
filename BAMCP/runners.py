@@ -7,7 +7,7 @@ from tqdm.auto import tqdm
 from scipy.optimize import brentq, bisect
 
 
-
+## useful function for getting trial info that's relevant for behavioural analysis
 def extract_grid_info(agent, env_copy, city, day, t):
     """Extract useful behavioural measures when yoking to human choices."""
     paths = env_copy.path_states[t].copy()
@@ -36,7 +36,6 @@ def extract_grid_info(agent, env_copy, city, day, t):
 
         ## sometimes need to convert each np array to list of tuples...
         except:
-            # paths = [set(map(tuple, path)) for path in paths]
             path = set(map(tuple, path))
             overlap = set(path).intersection(set(obs_list))
             path_past_overlap = len(overlap)
@@ -61,121 +60,9 @@ def extract_grid_info(agent, env_copy, city, day, t):
         agent.orthogonal_arm_len[city, day, t, i] = len(orthogonal_states)
 
         ## get info on costs on rows and columns
-        observed_high_cost_cols = {obs[1] for obs in obs_list if env_copy.costs[int(obs[0]), int(obs[1])] == env_copy.high_cost}
-        observed_low_cost_cols = {obs[1] for obs in obs_list if  env_copy.costs[int(obs[0]), int(obs[1])] == env_copy.low_cost}
-        observed_high_cost_rows = {obs[0] for obs in obs_list if env_copy.costs[int(obs[0]), int(obs[1])] == env_copy.high_cost}
-        observed_low_cost_rows = {obs[0] for obs in obs_list if  env_copy.costs[int(obs[0]), int(obs[1])] == env_copy.low_cost}
         observed_high_cost_states = {tuple(obs) for obs in obs_list if env_copy.costs[int(obs[0]), int(obs[1])] == env_copy.high_cost}
         observed_low_cost_states = {tuple(obs) for obs in obs_list if env_copy.costs[int(obs[0]), int(obs[1])] == env_copy.low_cost}
-        # try:
-        #     observed_high_cost_cols = {obs[1] for obs in obs_list if env_copy.costs[obs[0], obs[1]] == env_copy.high_cost}
-        #     observed_low_cost_cols = {obs[1] for obs in obs_list if env_copy.costs[obs[0], obs[1]] == env_copy.low_cost}
-        #     observed_high_cost_rows = {obs[0] for obs in obs_list if env_copy.costs[obs[0], obs[1]] == env_copy.high_cost}
-        #     observed_low_cost_rows = {obs[0] for obs in obs_list if env_copy.costs[obs[0], obs[1]] == env_copy.low_cost}
-        #     observed_high_cost_states = {tuple(obs) for obs in obs_list if env_copy.costs[obs[0], obs[1]] == env_copy.high_cost}
-        #     observed_low_cost_states = {tuple(obs) for obs in obs_list if env_copy.costs[obs[0], obs[1]] == env_copy.low_cost}
-        # except:
-        #     observed_high_cost_cols = {obs[1] for obs in obs_list if env_copy.costss[t][obs[0], obs[1]] == env_copy.high_cost}
-        #     observed_low_cost_cols = {obs[1] for obs in obs_list if env_copy.costss[t][obs[0], obs[1]] == env_copy.low_cost}
-        #     observed_high_cost_rows = {obs[0] for obs in obs_list if env_copy.costss[t][obs[0], obs[1]] == env_copy.high_cost}
-        #     observed_low_cost_rows = {obs[0] for obs in obs_list if env_copy.costss[t][obs[0], obs[1]] == env_copy.low_cost}
-        #     observed_high_cost_states = {tuple(obs) for obs in obs_list if env_copy.costss[t][obs[0], obs[1]] == env_copy.high_cost}
-        #     observed_low_cost_states = {tuple(obs) for obs in obs_list if env_copy.costss[t][obs[0], obs[1]] == env_copy.low_cost}
 
-        if env_copy.context == 'column':
-
-            ### gen costs
-
-            ## count how many of these aligned states have observations on the main column
-            agent.aligned_arm_gen_high_costs[city, day, t, i] = sum(
-                1 for state in aligned_states
-                if (state[1] in observed_high_cost_cols)
-                and (tuple(state) not in obs_list)
-            )
-            agent.aligned_arm_gen_low_costs[city, day, t, i] = sum(
-                1 for state in aligned_states
-                if (state[1] in observed_low_cost_cols)
-                and (tuple(state) not in obs_list)
-            )
-
-            ## count how many of the orthogonal states have observations on their respective columns
-            agent.orthogonal_arm_gen_high_costs[city, day, t, i] = sum(
-                1 for state in orthogonal_states
-                if (state[1] in observed_high_cost_cols)
-                and (tuple(state) not in obs_list)
-            )
-            agent.orthogonal_arm_gen_low_costs[city, day, t, i] = sum(
-                1 for state in orthogonal_states
-                if (state[1] in observed_low_cost_cols)
-                and (tuple(state) not in obs_list)
-            )
-
-            ## count how many total states have observations on their respective columns
-            agent.gen_high_costs[city, day, t, i] = sum(
-                1 for state in path_states
-                if (state[1] in observed_high_cost_cols)
-                and (tuple(state) not in obs_list)
-            )
-            agent.gen_low_costs[city, day, t, i] = sum(
-                1 for state in path_states
-                if (state[1] in observed_low_cost_cols)
-                and (tuple(state) not in obs_list)
-            )
-            assert agent.gen_high_costs[city, day, t, i] == agent.aligned_arm_gen_high_costs[city, day, t, i] + agent.orthogonal_arm_gen_high_costs[city, day, t, i], 'gen high costs does not match sum of aligned and orthogonal arm gen high costs\n gen high costs: {}, aligned arm gen high costs: {}, orthogonal arm gen high costs: {}'.format(agent.gen_high_costs[city, day, t, i], agent.aligned_arm_gen_high_costs[city, day, t, i], agent.orthogonal_arm_gen_high_costs[city, day, t, i])
-            assert agent.gen_low_costs[city, day, t, i] == agent.aligned_arm_gen_low_costs[city, day, t, i] + agent.orthogonal_arm_gen_low_costs[city, day, t, i], 'gen low costs does not match sum of aligned and orthogonal arm gen low costs\n gen low costs: {}, aligned arm gen low costs: {}, orthogonal arm gen low costs: {}'.format(agent.gen_low_costs[city, day, t, i], agent.aligned_arm_gen_low_costs[city, day, t, i], agent.orthogonal_arm_gen_low_costs[city, day, t, i])
-
-            ## net gen costs 
-            agent.aligned_arm_gen_net_costs[city, day, t, i] = agent.aligned_arm_gen_high_costs[city, day, t, i] - agent.aligned_arm_gen_low_costs[city, day, t, i]
-            agent.orthogonal_arm_gen_net_costs[city, day, t, i] = agent.orthogonal_arm_gen_high_costs[city, day, t, i] - agent.orthogonal_arm_gen_low_costs[city, day, t, i]
-            agent.gen_net_costs[city, day, t, i] = agent.gen_high_costs[city, day, t, i] - agent.gen_low_costs[city, day, t, i]
-
-        elif env_copy.context == 'row':
-
-            ### gen costs
-
-            ## count how many of these aligned states have observations on the main row
-            agent.aligned_arm_gen_high_costs[city, day, t, i] = sum(
-                1 for state in aligned_states
-                if (state[0] in observed_high_cost_rows)
-                and (tuple(state) not in obs_list)
-            )
-            agent.aligned_arm_gen_low_costs[city, day, t, i] = sum(
-                1 for state in aligned_states
-                if (state[0] in observed_low_cost_rows)
-                and (tuple(state) not in obs_list)
-            )
-
-            ## count how many of the orthogonal states have observations on their respective rows
-            agent.orthogonal_arm_gen_high_costs[city, day, t, i] = sum(
-                1 for state in orthogonal_states
-                if (state[0] in observed_high_cost_rows)
-                and (tuple(state) not in obs_list)
-            )
-            agent.orthogonal_arm_gen_low_costs[city, day, t, i] = sum(
-                1 for state in orthogonal_states
-                if (state[0] in observed_low_cost_rows)
-                and (tuple(state) not in obs_list)
-            )
-
-
-            ## count how many total states have observations on their respective rows
-            agent.gen_high_costs[city, day, t, i] = sum(
-                1 for state in path_states
-                if (state[0] in observed_high_cost_rows)
-                and (tuple(state) not in obs_list)
-            )
-            agent.gen_low_costs[city, day, t, i] = sum(
-                1 for state in path_states
-                if (state[0] in observed_low_cost_rows)
-                and (tuple(state) not in obs_list)
-            )
-            assert agent.gen_high_costs[city, day, t, i] == agent.aligned_arm_gen_high_costs[city, day, t, i] + agent.orthogonal_arm_gen_high_costs[city, day, t, i], 'gen high costs does not match sum of aligned and orthogonal arm gen high costs\n gen high costs: {}, aligned arm gen high costs: {}, orthogonal arm gen high costs: {}'.format(agent.gen_high_costs[city, day, t, i], agent.aligned_arm_gen_high_costs[city, day, t, i], agent.orthogonal_arm_gen_high_costs[city, day, t, i])
-            assert agent.gen_low_costs[city, day, t, i] == agent.aligned_arm_gen_low_costs[city, day, t, i] + agent.orthogonal_arm_gen_low_costs[city, day, t, i], 'gen low costs does not match sum of aligned and orthogonal arm gen low costs\n gen low costs: {}, aligned arm gen low costs: {}, orthogonal arm gen low costs: {}'.format(agent.gen_low_costs[city, day, t, i], agent.aligned_arm_gen_low_costs[city, day, t, i], agent.orthogonal_arm_gen_low_costs[city, day, t, i])
-
-            ## net gen costs 
-            agent.aligned_arm_gen_net_costs[city, day, t, i] = agent.aligned_arm_gen_high_costs[city, day, t, i] - agent.aligned_arm_gen_low_costs[city, day, t, i]
-            agent.orthogonal_arm_gen_net_costs[city, day, t, i] = agent.orthogonal_arm_gen_high_costs[city, day, t, i] - agent.orthogonal_arm_gen_low_costs[city, day, t, i]
-            agent.gen_net_costs[city, day, t, i] = agent.gen_high_costs[city, day, t, i] - agent.gen_low_costs[city, day, t, i]
 
         ### actual costs
         agent.aligned_arm_actual_high_costs[city, day, t, i] = sum(
@@ -277,15 +164,6 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, fit
     agent.orthogonal_arm_actual_low_costs = np.zeros((n_cities, n_days, n_trials, agent.n_afc))
     agent.orthogonal_arm_actual_net_costs = np.zeros((n_cities, n_days, n_trials, agent.n_afc))
 
-    agent.gen_high_costs = np.zeros((n_cities, n_days, n_trials, agent.n_afc))
-    agent.gen_low_costs = np.zeros((n_cities, n_days, n_trials, agent.n_afc))
-    agent.gen_net_costs = np.zeros((n_cities, n_days, n_trials, agent.n_afc))
-    agent.aligned_arm_gen_high_costs = np.zeros((n_cities, n_days, n_trials, agent.n_afc))
-    agent.aligned_arm_gen_low_costs = np.zeros((n_cities, n_days, n_trials, agent.n_afc))
-    agent.aligned_arm_gen_net_costs = np.zeros((n_cities, n_days, n_trials, agent.n_afc))
-    agent.orthogonal_arm_gen_high_costs = np.zeros((n_cities, n_days, n_trials, agent.n_afc))
-    agent.orthogonal_arm_gen_low_costs = np.zeros((n_cities, n_days, n_trials, agent.n_afc))
-    agent.orthogonal_arm_gen_net_costs = np.zeros((n_cities, n_days, n_trials, agent.n_afc))
 
     ## posterior mean (CE) value on the aligned and orthogonal arm of each path
     agent.aligned_arm_CE_vals = np.zeros((n_cities, n_days, n_trials, agent.n_afc))
@@ -305,13 +183,6 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, fit
     agent.orthogonal_path_actual_low_costs = np.zeros((n_cities, n_days, n_trials))
     agent.orthogonal_path_actual_net_costs = np.zeros((n_cities, n_days, n_trials))
 
-    agent.aligned_path_gen_high_costs = np.zeros((n_cities, n_days, n_trials))
-    agent.aligned_path_gen_low_costs = np.zeros((n_cities, n_days, n_trials))
-    agent.aligned_path_gen_net_costs = np.zeros((n_cities, n_days, n_trials))
-    agent.orthogonal_path_gen_high_costs = np.zeros((n_cities, n_days, n_trials))
-    agent.orthogonal_path_gen_low_costs = np.zeros((n_cities, n_days, n_trials))
-    agent.orthogonal_path_gen_net_costs = np.zeros((n_cities, n_days, n_trials))
-
     agent.aligned_path_aligned_arm_actual_high_costs = np.zeros((n_cities, n_days, n_trials))
     agent.aligned_path_aligned_arm_actual_low_costs = np.zeros((n_cities, n_days, n_trials))
     agent.aligned_path_aligned_arm_actual_net_costs = np.zeros((n_cities, n_days, n_trials))
@@ -325,18 +196,6 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, fit
     agent.orthogonal_path_orthogonal_arm_actual_low_costs = np.zeros((n_cities, n_days, n_trials))
     agent.orthogonal_path_orthogonal_arm_actual_net_costs = np.zeros((n_cities, n_days, n_trials))
     
-    agent.aligned_path_aligned_arm_gen_high_costs = np.zeros((n_cities, n_days, n_trials))
-    agent.aligned_path_aligned_arm_gen_low_costs = np.zeros((n_cities, n_days, n_trials))
-    agent.aligned_path_aligned_arm_gen_net_costs = np.zeros((n_cities, n_days, n_trials))
-    agent.aligned_path_orthogonal_arm_gen_high_costs = np.zeros((n_cities, n_days, n_trials))
-    agent.aligned_path_orthogonal_arm_gen_low_costs = np.zeros((n_cities, n_days, n_trials))
-    agent.aligned_path_orthogonal_arm_gen_net_costs = np.zeros((n_cities, n_days, n_trials))
-    agent.orthogonal_path_aligned_arm_gen_high_costs = np.zeros((n_cities, n_days, n_trials))
-    agent.orthogonal_path_aligned_arm_gen_low_costs = np.zeros((n_cities, n_days, n_trials))
-    agent.orthogonal_path_aligned_arm_gen_net_costs = np.zeros((n_cities, n_days, n_trials))
-    agent.orthogonal_path_orthogonal_arm_gen_high_costs = np.zeros((n_cities, n_days, n_trials))
-    agent.orthogonal_path_orthogonal_arm_gen_low_costs = np.zeros((n_cities, n_days, n_trials))
-    agent.orthogonal_path_orthogonal_arm_gen_net_costs = np.zeros((n_cities, n_days, n_trials))
     agent.aligned_path_aligned_arm_CE_vals = np.zeros((n_cities, n_days, n_trials))
     agent.aligned_path_orthogonal_arm_CE_vals = np.zeros((n_cities, n_days, n_trials))
     agent.orthogonal_path_aligned_arm_CE_vals = np.zeros((n_cities, n_days, n_trials))
@@ -346,9 +205,6 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, fit
     agent.actual_high_costs_diff = np.zeros((n_cities, n_days, n_trials))
     agent.actual_low_costs_diff = np.zeros((n_cities, n_days, n_trials))
     agent.actual_net_costs_diff = np.zeros((n_cities, n_days, n_trials))
-    agent.gen_high_costs_diff = np.zeros((n_cities, n_days, n_trials))
-    agent.gen_low_costs_diff = np.zeros((n_cities, n_days, n_trials))
-    agent.gen_net_costs_diff = np.zeros((n_cities, n_days, n_trials))
     
     agent.aligned_arm_actual_high_costs_diff = np.zeros((n_cities, n_days, n_trials))
     agent.aligned_arm_actual_low_costs_diff = np.zeros((n_cities, n_days, n_trials))
@@ -357,12 +213,6 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, fit
     agent.orthogonal_arm_actual_low_costs_diff = np.zeros((n_cities, n_days, n_trials))
     agent.orthogonal_arm_actual_net_costs_diff = np.zeros((n_cities, n_days, n_trials))
 
-    agent.aligned_arm_gen_high_costs_diff = np.zeros((n_cities, n_days, n_trials))
-    agent.aligned_arm_gen_low_costs_diff = np.zeros((n_cities, n_days, n_trials))
-    agent.aligned_arm_gen_net_costs_diff = np.zeros((n_cities, n_days, n_trials))
-    agent.orthogonal_arm_gen_high_costs_diff = np.zeros((n_cities, n_days, n_trials))
-    agent.orthogonal_arm_gen_low_costs_diff = np.zeros((n_cities, n_days, n_trials))
-    agent.orthogonal_arm_gen_net_costs_diff = np.zeros((n_cities, n_days, n_trials))
     agent.aligned_arm_CE_vals_diff = np.zeros((n_cities, n_days, n_trials))
     agent.orthogonal_arm_CE_vals_diff = np.zeros((n_cities, n_days, n_trials))
     
@@ -548,25 +398,6 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, fit
                     agent.orthogonal_path_orthogonal_arm_actual_low_costs[city,day,t]  = agent.orthogonal_arm_actual_low_costs[city, day, t, orthogonal_path]
                     agent.orthogonal_path_orthogonal_arm_actual_net_costs[city,day,t]  = agent.orthogonal_arm_actual_net_costs[city, day, t, orthogonal_path]
 
-                    ## per-path gen costs (total, and then aligned/orthogonal arm of aligned/orthogonal path)
-                    agent.aligned_path_gen_high_costs[city,day,t] = agent.gen_high_costs[city, day, t, aligned_path]
-                    agent.aligned_path_gen_low_costs[city,day,t]  = agent.gen_low_costs[city, day, t, aligned_path]
-                    agent.aligned_path_gen_net_costs[city,day,t] = agent.gen_net_costs[city, day, t, aligned_path]
-                    agent.orthogonal_path_gen_high_costs[city,day,t] = agent.gen_high_costs[city, day, t, orthogonal_path]
-                    agent.orthogonal_path_gen_low_costs[city,day,t]  = agent.gen_low_costs[city, day, t, orthogonal_path]
-                    agent.orthogonal_path_gen_net_costs[city,day,t] = agent.gen_net_costs[city, day, t, orthogonal_path]
-                    agent.aligned_path_aligned_arm_gen_high_costs[city,day,t] = agent.aligned_arm_gen_high_costs[city, day, t, aligned_path]
-                    agent.aligned_path_aligned_arm_gen_low_costs[city,day,t]  = agent.aligned_arm_gen_low_costs[city, day, t, aligned_path]
-                    agent.aligned_path_aligned_arm_gen_net_costs[city,day,t]  = agent.aligned_arm_gen_net_costs[city, day, t, aligned_path]
-                    agent.aligned_path_orthogonal_arm_gen_high_costs[city,day,t] = agent.orthogonal_arm_gen_high_costs[city, day, t, aligned_path]
-                    agent.aligned_path_orthogonal_arm_gen_low_costs[city,day,t]  = agent.orthogonal_arm_gen_low_costs[city, day, t, aligned_path]
-                    agent.aligned_path_orthogonal_arm_gen_net_costs[city,day,t]  = agent.orthogonal_arm_gen_net_costs[city, day, t, aligned_path]
-                    agent.orthogonal_path_aligned_arm_gen_high_costs[city,day,t] = agent.aligned_arm_gen_high_costs[city, day, t, orthogonal_path]
-                    agent.orthogonal_path_aligned_arm_gen_low_costs[city,day,t]  = agent.aligned_arm_gen_low_costs[city, day, t, orthogonal_path]
-                    agent.orthogonal_path_aligned_arm_gen_net_costs[city,day,t]  = agent.aligned_arm_gen_net_costs[city, day, t, orthogonal_path]
-                    agent.orthogonal_path_orthogonal_arm_gen_high_costs[city,day,t] = agent.orthogonal_arm_gen_high_costs[city, day, t, orthogonal_path]
-                    agent.orthogonal_path_orthogonal_arm_gen_low_costs[city,day,t]  = agent.orthogonal_arm_gen_low_costs[city, day, t, orthogonal_path]
-                    agent.orthogonal_path_orthogonal_arm_gen_net_costs[city,day,t]  = agent.orthogonal_arm_gen_net_costs[city, day, t, orthogonal_path]
 
                     ## per-path CE values on aligned/orthogonal arm of aligned/orthogonal path
                     agent.aligned_path_aligned_arm_CE_vals[city,day,t] = agent.aligned_arm_CE_vals[city, day, t, aligned_path]
@@ -595,18 +426,6 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, fit
                         agent.orthogonal_path_actual_net_costs[city, day, t]
                         - agent.aligned_path_actual_net_costs[city, day, t]
                     )
-                    agent.gen_high_costs_diff[city,day,t] = (
-                        agent.orthogonal_path_gen_high_costs[city, day, t]
-                        - agent.aligned_path_gen_high_costs[city, day, t]
-                    )
-                    agent.gen_low_costs_diff[city,day,t] = (
-                        agent.orthogonal_path_gen_low_costs[city, day, t]
-                        - agent.aligned_path_gen_low_costs[city, day, t]
-                    )
-                    agent.gen_net_costs_diff[city,day,t] = (
-                        agent.orthogonal_path_gen_net_costs[city, day, t]
-                        - agent.aligned_path_gen_net_costs[city, day, t]
-                    )
                     
                     agent.aligned_arm_actual_high_costs_diff[city,day,t] = (
                         agent.orthogonal_path_aligned_arm_actual_high_costs[city,day,t]
@@ -631,31 +450,6 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, fit
                     agent.orthogonal_arm_actual_net_costs_diff[city,day,t] = (
                         agent.orthogonal_path_orthogonal_arm_actual_net_costs[city,day,t]
                         - agent.aligned_path_orthogonal_arm_actual_net_costs[city,day,t]
-                    )
-                    
-                    agent.aligned_arm_gen_high_costs_diff[city,day,t] = (
-                        agent.orthogonal_path_aligned_arm_gen_high_costs[city,day,t]
-                        - agent.aligned_path_aligned_arm_gen_high_costs[city,day,t]
-                    )
-                    agent.aligned_arm_gen_low_costs_diff[city,day,t] = (
-                        agent.orthogonal_path_aligned_arm_gen_low_costs[city,day,t]
-                        - agent.aligned_path_aligned_arm_gen_low_costs[city,day,t]
-                    )
-                    agent.aligned_arm_gen_net_costs_diff[city,day,t] = (
-                        agent.orthogonal_path_aligned_arm_gen_net_costs[city,day,t]
-                        - agent.aligned_path_aligned_arm_gen_net_costs[city,day,t]
-                    )
-                    agent.orthogonal_arm_gen_high_costs_diff[city,day,t] = (
-                        agent.orthogonal_path_orthogonal_arm_gen_high_costs[city,day,t]
-                        - agent.aligned_path_orthogonal_arm_gen_high_costs[city,day,t]
-                    )
-                    agent.orthogonal_arm_gen_low_costs_diff[city,day,t] = (
-                        agent.orthogonal_path_orthogonal_arm_gen_low_costs[city,day,t]
-                        - agent.aligned_path_orthogonal_arm_gen_low_costs[city,day,t]
-                    )
-                    agent.orthogonal_arm_gen_net_costs_diff[city,day,t] = (
-                        agent.orthogonal_path_orthogonal_arm_gen_net_costs[city,day,t]
-                        - agent.aligned_path_orthogonal_arm_gen_net_costs[city,day,t]
                     )
 
                     agent.aligned_arm_CE_vals_diff[city,day,t] = (
@@ -684,12 +478,6 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, fit
                     agent.orthogonal_path_actual_high_costs[city,day,t] = np.nan
                     agent.orthogonal_path_actual_low_costs[city,day,t] = np.nan
                     agent.orthogonal_path_actual_net_costs[city,day,t] = np.nan
-                    agent.aligned_path_gen_high_costs[city,day,t] = np.nan
-                    agent.aligned_path_gen_low_costs[city,day,t] = np.nan
-                    agent.aligned_path_gen_net_costs[city,day,t] = np.nan
-                    agent.orthogonal_path_gen_high_costs[city,day,t] = np.nan
-                    agent.orthogonal_path_gen_low_costs[city,day,t] = np.nan
-                    agent.orthogonal_path_gen_net_costs[city,day,t] = np.nan
                     agent.aligned_path_aligned_arm_actual_high_costs[city,day,t] = np.nan
                     agent.aligned_path_aligned_arm_actual_low_costs[city,day,t] = np.nan
                     agent.aligned_path_aligned_arm_actual_net_costs[city,day,t] = np.nan
@@ -702,38 +490,17 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, fit
                     agent.orthogonal_path_orthogonal_arm_actual_high_costs[city,day,t] = np.nan
                     agent.orthogonal_path_orthogonal_arm_actual_low_costs[city,day,t] = np.nan
                     agent.orthogonal_path_orthogonal_arm_actual_net_costs[city,day,t] = np.nan  
-                    agent.aligned_path_aligned_arm_gen_high_costs[city,day,t] = np.nan
-                    agent.aligned_path_aligned_arm_gen_low_costs[city,day,t] = np.nan
-                    agent.aligned_path_aligned_arm_gen_net_costs[city,day,t] = np.nan
-                    agent.aligned_path_orthogonal_arm_gen_high_costs[city,day,t] = np.nan
-                    agent.aligned_path_orthogonal_arm_gen_low_costs[city,day,t] = np.nan
-                    agent.aligned_path_orthogonal_arm_gen_net_costs[city,day,t] = np.nan
-                    agent.orthogonal_path_aligned_arm_gen_high_costs[city,day,t] = np.nan
-                    agent.orthogonal_path_aligned_arm_gen_low_costs[city,day,t] = np.nan
-                    agent.orthogonal_path_aligned_arm_gen_net_costs[city,day,t] = np.nan
-                    agent.orthogonal_path_orthogonal_arm_gen_high_costs[city,day,t] = np.nan
-                    agent.orthogonal_path_orthogonal_arm_gen_low_costs[city,day,t] = np.nan
-                    agent.orthogonal_path_orthogonal_arm_gen_net_costs[city,day,t] = np.nan
                     agent.aligned_arm_len_diff[city,day,t] = np.nan
                     agent.orthogonal_arm_len_diff[city,day,t] = np.nan
                     agent.actual_high_costs_diff[city,day,t] = np.nan
                     agent.actual_low_costs_diff[city,day,t] = np.nan
                     agent.actual_net_costs_diff[city,day,t] = np.nan
-                    agent.gen_high_costs_diff[city,day,t] = np.nan
-                    agent.gen_low_costs_diff[city,day,t] = np.nan
-                    agent.gen_net_costs_diff[city,day,t] = np.nan
                     agent.aligned_arm_actual_high_costs_diff[city,day,t] = np.nan
                     agent.aligned_arm_actual_low_costs_diff[city,day,t] = np.nan
                     agent.aligned_arm_actual_net_costs_diff[city,day,t] = np.nan
                     agent.orthogonal_arm_actual_high_costs_diff[city,day,t] = np.nan
                     agent.orthogonal_arm_actual_low_costs_diff[city,day,t] = np.nan
                     agent.orthogonal_arm_actual_net_costs_diff[city,day,t] = np.nan
-                    agent.aligned_arm_gen_high_costs_diff[city,day,t] = np.nan
-                    agent.aligned_arm_gen_low_costs_diff[city,day,t] = np.nan
-                    agent.aligned_arm_gen_net_costs_diff[city,day,t] = np.nan
-                    agent.orthogonal_arm_gen_high_costs_diff[city,day,t] = np.nan
-                    agent.orthogonal_arm_gen_low_costs_diff[city,day,t] = np.nan
-                    agent.orthogonal_arm_gen_net_costs_diff[city,day,t] = np.nan
                     agent.aligned_path_aligned_arm_CE_vals[city,day,t] = np.nan
                     agent.aligned_path_orthogonal_arm_CE_vals[city,day,t] = np.nan
                     agent.orthogonal_path_aligned_arm_CE_vals[city,day,t] = np.nan
@@ -886,24 +653,6 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, fit
                     sim_out['orthogonal_path_orthogonal_arm_actual_low_costs'].append(agent.orthogonal_path_orthogonal_arm_actual_low_costs[c][d][t])
                     sim_out['orthogonal_path_orthogonal_arm_actual_net_costs'].append(agent.orthogonal_path_orthogonal_arm_actual_net_costs[c][d][t])
 
-                    sim_out['aligned_path_gen_high_costs'].append(agent.aligned_path_gen_high_costs[c][d][t])
-                    sim_out['aligned_path_gen_low_costs'].append(agent.aligned_path_gen_low_costs[c][d][t])
-                    sim_out['aligned_path_gen_net_costs'].append(agent.aligned_path_gen_net_costs[c][d][t])
-                    sim_out['orthogonal_path_gen_high_costs'].append(agent.orthogonal_path_gen_high_costs[c][d][t])
-                    sim_out['orthogonal_path_gen_low_costs'].append(agent.orthogonal_path_gen_low_costs[c][d][t])
-                    sim_out['orthogonal_path_gen_net_costs'].append(agent.orthogonal_path_gen_net_costs[c][d][t])
-                    sim_out['aligned_path_aligned_arm_gen_high_costs'].append(agent.aligned_path_aligned_arm_gen_high_costs[c][d][t])
-                    sim_out['aligned_path_aligned_arm_gen_low_costs'].append(agent.aligned_path_aligned_arm_gen_low_costs[c][d][t])
-                    sim_out['aligned_path_aligned_arm_gen_net_costs'].append(agent.aligned_path_aligned_arm_gen_net_costs[c][d][t])
-                    sim_out['aligned_path_orthogonal_arm_gen_high_costs'].append(agent.aligned_path_orthogonal_arm_gen_high_costs[c][d][t])
-                    sim_out['aligned_path_orthogonal_arm_gen_low_costs'].append(agent.aligned_path_orthogonal_arm_gen_low_costs[c][d][t])
-                    sim_out['aligned_path_orthogonal_arm_gen_net_costs'].append(agent.aligned_path_orthogonal_arm_gen_net_costs[c][d][t])
-                    sim_out['orthogonal_path_aligned_arm_gen_high_costs'].append(agent.orthogonal_path_aligned_arm_gen_high_costs[c][d][t])
-                    sim_out['orthogonal_path_aligned_arm_gen_low_costs'].append(agent.orthogonal_path_aligned_arm_gen_low_costs[c][d][t])
-                    sim_out['orthogonal_path_aligned_arm_gen_net_costs'].append(agent.orthogonal_path_aligned_arm_gen_net_costs[c][d][t])
-                    sim_out['orthogonal_path_orthogonal_arm_gen_high_costs'].append(agent.orthogonal_path_orthogonal_arm_gen_high_costs[c][d][t])
-                    sim_out['orthogonal_path_orthogonal_arm_gen_low_costs'].append(agent.orthogonal_path_orthogonal_arm_gen_low_costs[c][d][t])
-                    sim_out['orthogonal_path_orthogonal_arm_gen_net_costs'].append(agent.orthogonal_path_orthogonal_arm_gen_net_costs[c][d][t])
                     sim_out['aligned_arm_len_diff'].append(agent.aligned_arm_len_diff[c][d][t])
                     sim_out['orthogonal_arm_len_diff'].append(agent.orthogonal_arm_len_diff[c][d][t])
                     
@@ -917,15 +666,6 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, fit
                     sim_out['orthogonal_arm_actual_low_costs_diff'].append(agent.orthogonal_arm_actual_low_costs_diff[c][d][t])
                     sim_out['orthogonal_arm_actual_net_costs_diff'].append(agent.orthogonal_arm_actual_net_costs_diff[c][d][t])
                     
-                    sim_out['gen_high_costs_diff'].append(agent.gen_high_costs_diff[c][d][t])
-                    sim_out['gen_low_costs_diff'].append(agent.gen_low_costs_diff[c][d][t])
-                    sim_out['gen_net_costs_diff'].append(agent.gen_net_costs_diff[c][d][t])
-                    sim_out['aligned_arm_gen_high_costs_diff'].append(agent.aligned_arm_gen_high_costs_diff[c][d][t])
-                    sim_out['aligned_arm_gen_low_costs_diff'].append(agent.aligned_arm_gen_low_costs_diff[c][d][t])
-                    sim_out['aligned_arm_gen_net_costs_diff'].append(agent.aligned_arm_gen_net_costs_diff[c][d][t])
-                    sim_out['orthogonal_arm_gen_high_costs_diff'].append(agent.orthogonal_arm_gen_high_costs_diff[c][d][t])
-                    sim_out['orthogonal_arm_gen_low_costs_diff'].append(agent.orthogonal_arm_gen_low_costs_diff[c][d][t])
-                    sim_out['orthogonal_arm_gen_net_costs_diff'].append(agent.orthogonal_arm_gen_net_costs_diff[c][d][t])
 
                     sim_out['aligned_path_aligned_arm_CE_vals'].append(agent.aligned_path_aligned_arm_CE_vals[c][d][t])
                     sim_out['aligned_path_orthogonal_arm_CE_vals'].append(agent.aligned_path_orthogonal_arm_CE_vals[c][d][t])
