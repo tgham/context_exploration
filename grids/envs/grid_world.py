@@ -28,6 +28,37 @@ class Actions(Enum):
     down = 3
 
 class GridEnv(gym.Env):
+    """
+    Grid task in which each cell holds a Bernoulli outcome.
+
+    Outcome convention:
+        success_val: value of a success (e.g. no cost / a reward)
+        failure_val: value of a failure (e.g. a cost / no reward)
+        p_success:   (N, N) probability that each cell is a success
+        outcomes:    (N, N) realised outcome value of each cell (success_val or failure_val)
+
+    The `objective` sets the outcome values:
+        'costs':   success_val = 0, failure_val = -1
+        'rewards': success_val = 1, failure_val = 0
+        'both':    success_val = 1, failure_val = -1
+    """
+
+    ## old attribute names -> new names, for unpickling envs saved before the success/failure rename
+    _LEGACY_ATTRS = {
+        'costs': 'outcomes',
+        'costss': 'outcomes_by_trial',
+        'low_cost': 'success_val',
+        'high_cost': 'failure_val',
+        'p_costs': 'p_success',
+        'path_actual_costs': 'path_actual_values',
+        'path_expected_costs': 'path_expected_values',
+    }
+
+    def __setstate__(self, state):
+        for old, new in self._LEGACY_ATTRS.items():
+            if old in state and new not in state:
+                state[new] = state.pop(old)
+        self.__dict__.update(state)
 
     def __init__(self, N, n_trials, expt_info, beta_params=None, seed=None):
         
@@ -89,11 +120,11 @@ class GridEnv(gym.Env):
         while not init_done:
             paths_found = False
             if self.objective == 'rewards':
-                self.high_cost, self.low_cost = 0, 1
+                self.failure_val, self.success_val = 0, 1
             elif self.objective == 'costs':
-                self.high_cost, self.low_cost = -1, -0
+                self.failure_val, self.success_val = -1, -0
             elif self.objective == 'both':
-                self.high_cost, self.low_cost = -1, 1
+                self.failure_val, self.success_val = -1, 1
             self.alpha_row = beta_params['alpha_row']
             self.beta_row = beta_params['beta_row']
             self.alpha_col = beta_params['alpha_col']
@@ -103,23 +134,23 @@ class GridEnv(gym.Env):
             if self.context == 'row':
                 self.row_p = np.random.beta(self.alpha_row,self.beta_row, self.N)
                 self.col_q = np.ones(self.N)
-                self.p_costs = np.outer(self.row_p, self.col_q)
+                self.p_success = np.outer(self.row_p, self.col_q)
             elif self.context == 'column':
                 self.row_p = np.ones(self.N)
                 self.col_q = np.random.beta(self.alpha_col, self.beta_col, self.N)
-                self.p_costs = np.outer(self.row_p, self.col_q)
+                self.p_success = np.outer(self.row_p, self.col_q)
 
 
-            ####  define costs
+            ####  define outcomes
 
-            ## actual binary costs for each trial, assuming they are the same across trials
-            self.costs = np.array([self.high_cost if r>self.p_costs.flatten()[ri] else self.low_cost for ri, r in enumerate(np.random.random(self.N**2))]).reshape(self.N, self.N)
+            ## actual binary outcomes (success/failure) for each cell, assuming they are the same across trials
+            self.outcomes = np.array([self.failure_val if r>self.p_success.flatten()[ri] else self.success_val for ri, r in enumerate(np.random.random(self.N**2))]).reshape(self.N, self.N)
 
-            ## check if decent spread of high and low costs - i.e. mean cost should be around the mean of the two costs, +/- some tolerance
-            mean_cost = np.mean(self.costs)
-            ideal_mean_cost = (self.high_cost + self.low_cost)/2
+            ## check if decent spread of successes and failures - i.e. mean outcome should be around the mean of the two outcome values, +/- some tolerance
+            mean_outcome = np.mean(self.outcomes)
+            ideal_mean_outcome = (self.failure_val + self.success_val)/2
             tol = 0.05
-            if (mean_cost<ideal_mean_cost-tol) or (mean_cost>ideal_mean_cost+tol):
+            if (mean_outcome<ideal_mean_outcome-tol) or (mean_outcome>ideal_mean_outcome+tol):
                 continue
 
             ## init trial info, depending on the expt type
@@ -132,8 +163,8 @@ class GridEnv(gym.Env):
             self.path_actions = []
             self.sampled_abstract_sequences = []
             self.context_alignment = []
-            self.path_actual_costs = []
-            self.path_expected_costs = []
+            self.path_actual_values = []
+            self.path_expected_values = []
             self.n_trials = n_trials
             self.path_aligned_states = []  ## states on each path that are aligned with context
             self.path_orthogonal_states = []  ## states on each path that are orthogonal to context
@@ -175,18 +206,18 @@ class GridEnv(gym.Env):
                         self.context_alignment.append(alignment_tmp)
 
 
-                    ## save expected costs of the paths
-                    path_actual_costs = []
-                    path_expected_costs = []
+                    ## save actual and expected (summed outcome) values of the paths
+                    path_actual_values = []
+                    path_expected_values = []
                     for path in self.path_states[t]:
 
-                        ## pq = p(low cost)
-                        path_expected_cost = np.sum([self.p_costs[x, y]*self.low_cost + (1-self.p_costs[x, y])*self.high_cost for x, y in path])
-                        path_actual_cost = np.sum([self.costs[x, y] for x, y in path])
-                        path_expected_costs.append(path_expected_cost)
-                        path_actual_costs.append(path_actual_cost)
-                    self.path_expected_costs.append(path_expected_costs)
-                    self.path_actual_costs.append(path_actual_costs)
+                        ## pq = p(success)
+                        path_expected_value = np.sum([self.p_success[x, y]*self.success_val + (1-self.p_success[x, y])*self.failure_val for x, y in path])
+                        path_actual_value = np.sum([self.outcomes[x, y] for x, y in path])
+                        path_expected_values.append(path_expected_value)
+                        path_actual_values.append(path_actual_value)
+                    self.path_expected_values.append(path_expected_values)
+                    self.path_actual_values.append(path_actual_values)
                     
                     paths_found = True
 
@@ -370,11 +401,11 @@ class GridEnv(gym.Env):
         self.trunc_trial = trunc_trial
 
     ## create lightweight shallow copy of env
-    def sim_clone(self, costs):
+    def sim_clone(self, outcomes):
         sim_env = copy.copy(self)
 
         # Inject the new underlying sampled MDP dynamics
-        sim_env.costs = costs
+        sim_env.outcomes = outcomes
         sim_env.sim = True
 
         sim_env._path_table = None
@@ -386,32 +417,32 @@ class GridEnv(gym.Env):
     ## FUNCTIONS OPTIMISED FOR SIMULATION - PRECOMPUTE AS MUCH AS POSSIBLE
     def sim_clones(self, sample_grids):
         """
-        Create one sim env per sampled cost grid (e.g. posterior samples for MCTS).
+        Create one sim env per sampled outcome grid (e.g. posterior samples for MCTS).
 
-        Paths are fixed, so only the cost grid differs between samples. So for every trial within the
-        search horizon (current trial to trunc_trial), the observation and weighted cost of each path
+        Paths are fixed, so only the outcome grid differs between samples. So for every trial within the
+        search horizon (current trial to trunc_trial), the observation and weighted value of each path
         are precomputed here, vectorised across samples. The table is shared by all clones, and each
         clone knows its own sample index, which makes each simulated step() a table lookup.
 
         Args:
-            sample_grids: (S, N, N) array of sampled cost grids.
+            sample_grids: (S, N, N) array of sampled outcome grids.
         Returns:
             list of S sim envs.
         """
         ### shared table
-         ##   path_obs[t][a][s]: list of costs along path a on trial t, under sample s
-         ##   path_costs[t][s]:  list over paths of the weighted path cost on trial t, under sample s
+         ##   path_obs[t][a][s]: list of outcomes along path a on trial t, under sample s
+         ##   path_values[t][s]:  list over paths of the weighted path value on trial t, under sample s
         path_obs = [None] * self.n_trials
-        path_costs = [None] * self.n_trials
+        path_values = [None] * self.n_trials
         for t in range(self._trial, self.trunc_trial + 1):
-            path_obs[t], costs_t = [], []
+            path_obs[t], values_t = [], []
             for a, path in enumerate(self.path_states[t]):
                 path = np.asarray(path, dtype=np.int64)
-                cell_costs = sample_grids[:, path[:, 0], path[:, 1]]       # (S, L)
-                path_obs[t].append(cell_costs.tolist())
-                costs_t.append(self._weighted_sum(cell_costs, self.path_weights[t][a]))
-            path_costs[t] = np.stack(costs_t, axis=1).tolist()             # (S, n_afc)
-        table = (path_obs, path_costs)
+                cell_outcomes = sample_grids[:, path[:, 0], path[:, 1]]       # (S, L)
+                path_obs[t].append(cell_outcomes.tolist())
+                values_t.append(self._weighted_sum(cell_outcomes, self.path_weights[t][a]))
+            path_values[t] = np.stack(values_t, axis=1).tolist()             # (S, n_afc)
+        table = (path_obs, path_values)
 
         sim_envs = []
         for s in range(sample_grids.shape[0]):
@@ -420,33 +451,33 @@ class GridEnv(gym.Env):
             sim_envs.append(sim_env)
         return sim_envs
 
-    def _weighted_sum(self, path_costs, path_weight_idx):
+    def _weighted_sum(self, cell_outcomes, path_weight_idx):
         """
-        Weighted cost of a path: sum_k cost_k * sim_weight_map[path_weight_idx[k]].
-        path_costs has shape (L,) or (S, L).
+        Weighted value of a path: sum_k outcome_k * sim_weight_map[path_weight_idx[k]].
+        cell_outcomes has shape (L,) or (S, L).
         """
-        path_costs = np.asarray(path_costs, dtype=np.float64)
+        cell_outcomes = np.asarray(cell_outcomes, dtype=np.float64)
         w = self.sim_weight_map[np.asarray(path_weight_idx)]
-        total = path_costs[..., 0] * w[0]
+        total = cell_outcomes[..., 0] * w[0]
         for k in range(1, len(w)):
-            total = total + path_costs[..., k] * w[k]
+            total = total + cell_outcomes[..., k] * w[k]
         return total
 
-    def weighted_path_costs(self, t):
-        """Subjective (reward-weighted) cost of each path on trial t, under this env's cost grid."""
+    def weighted_path_values(self, t):
+        """Subjective (aligned/orthogonal-weighted) value of each path on trial t, under this env's outcome grid."""
         table = getattr(self, '_path_table', None)
         if table is not None and table[1][t] is not None:
             return table[1][t][self._sample_idx]
-        return [float(self._weighted_sum(self.costs[tuple(np.asarray(path).T)], self.path_weights[t][a]))
+        return [float(self._weighted_sum(self.outcomes[tuple(np.asarray(path).T)], self.path_weights[t][a]))
                 for a, path in enumerate(self.path_states[t])]
 
     def path_obs(self, t, action):
-        """Observation from taking path `action` on trial t: tuple of the costs along the path, in path order."""
+        """Observation from taking path `action` on trial t: tuple of the outcomes along the path, in path order."""
         table = getattr(self, '_path_table', None)
         if table is not None and table[0][t] is not None:
             return tuple(table[0][t][action][self._sample_idx])
         path = np.asarray(self.path_states[t][action])
-        return tuple(self.costs[path[:, 0], path[:, 1]].tolist())
+        return tuple(self.outcomes[path[:, 0], path[:, 1]].tolist())
 
     ## reset the environment
     def reset(self, seed=None):
@@ -461,8 +492,8 @@ class GridEnv(gym.Env):
             self.obs = np.empty((0, 3), dtype=int)
         
         ## hack to deal with old envs...
-        if not hasattr(self, 'costs'):
-            self.costs = self.costss[self._trial]
+        if not hasattr(self, 'outcomes'):
+            self.outcomes = self.outcomes_by_trial[self._trial]
         if not hasattr(self, 'info'):
             self.info = {}
         if not hasattr(self, 'path_weights'):
@@ -654,13 +685,13 @@ class GridEnv(gym.Env):
                     n_common_across_trials = np.inf ## i.e. force failure unless there are 0 overlaps
 
             
-            ### check that the costs of the paths are sufficiently different
+            ### check that the values of the paths are sufficiently different
 
             ## absolute difference in value
             t = len(self.starts)
-            path_costs = [np.sum([self.costs[x, y] for x, y in path]) for path in path_states]
-            cost_tol = self.N/3
-            vals_diff = np.abs(max(path_costs) - min(path_costs)) >= cost_tol
+            path_values = [np.sum([self.outcomes[x, y] for x, y in path]) for path in path_states]
+            value_tol = self.N/3
+            vals_diff = np.abs(max(path_values) - min(path_values)) >= value_tol
 
         ## final randomisation of order of the two options
         order = np.random.permutation(self.n_afc)
@@ -775,8 +806,8 @@ class GridEnv(gym.Env):
             self.set_sim_weights(aligned_weight, orthogonal_weight)
 
     ## receiving predictions from the agent
-    def receive_predictions(self, costs):
-        self.costs = costs
+    def receive_predictions(self, outcomes):
+        self.outcomes = outcomes
 
 
     ## construct a task-specific sampler for this environment
@@ -790,16 +821,16 @@ class GridEnv(gym.Env):
         t = self._trial
         self.trial_obs = self.path_obs(t, action)
 
-        ## in simulation, 'observed' costs are subjectively weighted by aligned/orthogonal weights
+        ## in simulation, 'observed' outcomes are subjectively weighted by aligned/orthogonal weights
         if self.sim:
-            cost = self.weighted_path_costs(t)[action]
-        
+            reward = self.weighted_path_values(t)[action]
+
         ## actual interaction with the env
         else:
             path = np.asarray(self.path_states[t][action], dtype=np.int64)
-            costs = np.asarray(self.trial_obs, dtype=np.float64)
-            self.obs = np.vstack([self.obs, np.column_stack([path, costs])])
-            cost = sum(costs)
+            outcomes = np.asarray(self.trial_obs, dtype=np.float64)
+            self.obs = np.vstack([self.obs, np.column_stack([path, outcomes])])
+            reward = sum(outcomes)
 
         ## mark as terminated if done final trial
         self.terminated = t >= self.n_trials - 1
@@ -810,7 +841,7 @@ class GridEnv(gym.Env):
         # Update trial counter
         self.increment_trial()
 
-        return self.trial_obs, cost, self.terminated, truncated, self.info
+        return self.trial_obs, reward, self.terminated, truncated, self.info
         
     
 

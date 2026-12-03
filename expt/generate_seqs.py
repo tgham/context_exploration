@@ -40,7 +40,7 @@ warnings.filterwarnings('ignore')
 ## env inits
 N = 9
 metric = 'cityblock'
-known_costs = False
+known_outcomes = False
 beta_params = {
     'alpha_row': 0.25,
     'beta_row': 0.25,
