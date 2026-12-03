@@ -24,13 +24,22 @@ import pstats
 import subprocess
 import time
 from numba import jit, njit
-import pickle 
+import pickle
+import re
 import pandas as pd
 import json
 import os
 from tqdm.auto import tqdm
 import copy
 from scipy.stats import wasserstein_distance # Tool for OT/Wasserstein
+
+
+## Raw jsPsych data (and the trial-sequence JSON read by expt/experiment.js) use legacy
+## '*_cost' keys for summed path values: path_X_actual_cost / path_X_expected_cost.
+def new_to_legacy_column(col):
+    """path_X_{actual,expected}_value -> path_X_{actual,expected}_cost; other names unchanged."""
+    m = re.match(r'^(path_[A-C])_(actual|expected)_value$', col)
+    return f'{m.group(1)}_{m.group(2)}_cost' if m else col
 
 ## monkeypatch pandas describe() to include 'sem' and 95% CI rows for numeric columns
 import pandas.core.methods.describe as _pd_describe
@@ -251,10 +260,11 @@ def generate_ppt_sequence(p, n_cities, n_days, n_trials, expt_info, beta_params,
                     'path_B': env.path_states[e][1],
                     'path_A_actions': env.path_actions[e][0],
                     'path_B_actions': env.path_actions[e][1],
-                    'path_A_actual_cost': env.path_actual_costs[e][0],
-                    'path_B_actual_cost': env.path_actual_costs[e][1],
-                    'path_A_expected_cost': env.path_expected_costs[e][0],
-                    'path_B_expected_cost': env.path_expected_costs[e][1],
+                    ## NB: legacy '*_cost' keys kept here, rather than '*_value', since expt/experiment.js reads them
+                    'path_A_actual_cost': env.path_actual_values[e][0],
+                    'path_B_actual_cost': env.path_actual_values[e][1],
+                    'path_A_expected_cost': env.path_expected_values[e][0],
+                    'path_B_expected_cost': env.path_expected_values[e][1],
                     'path_A_future_overlap': env.path_future_overlaps[e][0],
                     'path_B_future_overlap': env.path_future_overlaps[e][1],
                     'abstract_sequence_A': [env.sampled_abstract_sequences[e][0]],
@@ -271,27 +281,27 @@ def generate_ppt_sequence(p, n_cities, n_days, n_trials, expt_info, beta_params,
 
                 # add extra row depending on n_afc
                 if n_afc == 2:
-                    row['better_path'] = ['a','b'][np.argmax(env.path_actual_costs[e])]
+                    row['better_path'] = ['a','b'][np.argmax(env.path_actual_values[e])]
                 elif n_afc == 3:
                     row_c = {
                         'start_C': env.path_states[e][2][0],
                         'goal_C': env.path_states[e][2][-1],
                         'path_C': env.path_states[e][2],
                         'path_C_actions': env.path_actions[e][2],
-                        'path_C_actual_cost': env.path_actual_costs[e][2],
-                        'path_C_expected_cost': env.path_expected_costs[e][2],
+                        'path_C_actual_cost': env.path_actual_values[e][2],  ## legacy key, see above
+                        'path_C_expected_cost': env.path_expected_values[e][2],
                         'path_C_future_overlap': env.path_future_overlaps[e][2],
                         'abstract_sequence_C': [env.sampled_abstract_sequences[e][2]],
                         'dominant_axis_C': env.dominant_axis_C[e],
                         'path_C_future_row_overlap': env.path_future_row_overlaps[e][2], 'path_C_future_col_overlap': env.path_future_col_overlaps[e][2],
                         'path_C_future_rel_overlap': env.path_future_rel_overlaps[e][2], 'path_C_future_irrel_overlap': env.path_future_irrel_overlaps[e][2],
                         'path_C_future_row_and_col_overlap': env.path_future_row_and_col_overlaps[e][2],
-                        'better_path': ['a','b','c'][np.argmax(env.path_actual_costs[e])],
+                        'better_path': ['a','b','c'][np.argmax(env.path_actual_values[e])],
                     }
                     row.update(row_c)
                 df_expt = pd.concat([df_expt, pd.DataFrame([row])], ignore_index=True)
             env_key = f'city_{c+1}_grid_{i+1}'
-            env_costs[env_key] = env.costs.tolist()
+            env_costs[env_key] = env.outcomes.tolist()
             env_objects[env_key + '_env_object'] = [env]
         env_objects['participant'] = p
         env_costs['grid_size'] = N
@@ -333,8 +343,8 @@ def load_data(path, ppc = False):
     fieldnames = [
         "pid", 
         "trial", "city", "path_chosen", "button_pressed", "reaction_time_ms", 
-        "context", "grid", "path_A_expected_cost", "path_B_expected_cost", 
-        "path_A_actual_cost", "path_B_actual_cost", 
+        "context", "grid", "path_A_expected_value", "path_B_expected_value", 
+        "path_A_actual_value", "path_B_actual_value", 
         "path_A", "path_B",
         "path_A_future_overlap", "path_B_future_overlap", 
         "path_A_future_row_overlap", "path_B_future_row_overlap",
@@ -502,7 +512,8 @@ def load_data(path, ppc = False):
                 'response': response
             }])], ignore_index=True)
 
-        df_tmp = pd.DataFrame([{key: trial.get(key, '') for key in fieldnames} for trial in trial_data])
+        ## raw jsPsych data uses legacy '*_cost' keys for path values, so need to convert to '*_value' for consistency with BAMCP code
+        df_tmp = pd.DataFrame([{key: trial.get(key, trial.get(new_to_legacy_column(key), '')) for key in fieldnames} for trial in trial_data])
 
         # Check for completeness (8 cities)
         n_cities = df_tmp['city'].nunique()
@@ -573,10 +584,10 @@ def load_data(path, ppc = False):
                         'grid': 5,
                         'path_A': np.nan,
                         'path_B': np.nan,
-                        'path_A_expected_cost': np.nan,
-                        'path_B_expected_cost': np.nan,
-                        'path_A_actual_cost': np.nan,
-                        'path_B_actual_cost': np.nan,
+                        'path_A_expected_value': np.nan,
+                        'path_B_expected_value': np.nan,
+                        'path_A_actual_value': np.nan,
+                        'path_B_actual_value': np.nan,
                         'path_A_future_overlap': np.nan,
                         'path_B_future_overlap': np.nan,
                         'path_A_future_row_overlap': np.nan,
@@ -626,10 +637,10 @@ def load_data(path, ppc = False):
                                 'grid': day,
                                 'path_A': np.nan,
                                 'path_B': np.nan,
-                                'path_A_expected_cost': np.nan,
-                                'path_B_expected_cost': np.nan,
-                                'path_A_actual_cost': np.nan,
-                                'path_B_actual_cost': np.nan,
+                                'path_A_expected_value': np.nan,
+                                'path_B_expected_value': np.nan,
+                                'path_A_actual_value': np.nan,
+                                'path_B_actual_value': np.nan,
                                 'path_A_future_overlap': np.nan,
                                 'path_B_future_overlap': np.nan,
                                 'path_A_future_row_overlap': np.nan,
@@ -799,10 +810,10 @@ def load_data(path, ppc = False):
     df_all['path_B_future_rel_overlaps'] = np.nan
     df_all['path_A_future_irrel_overlaps'] = np.nan
     df_all['path_B_future_irrel_overlaps'] = np.nan
-    df_all['path_A_actual_high_costs'] = np.nan
-    df_all['path_B_actual_high_costs'] = np.nan
-    df_all['path_A_actual_low_costs'] = np.nan
-    df_all['path_B_actual_low_costs'] = np.nan
+    df_all['path_A_actual_failures'] = np.nan
+    df_all['path_B_actual_failures'] = np.nan
+    df_all['path_A_actual_successes'] = np.nan
+    df_all['path_B_actual_successes'] = np.nan
 
     df_all['path_A_aligned_arm_len'] = np.nan
     df_all['path_B_aligned_arm_len'] = np.nan
@@ -810,14 +821,14 @@ def load_data(path, ppc = False):
     df_all['path_B_orthogonal_arm_len'] = np.nan
     
     
-    df_all['path_A_aligned_arm_actual_high_costs'] = np.nan
-    df_all['path_B_aligned_arm_actual_high_costs'] = np.nan
-    df_all['path_A_aligned_arm_actual_low_costs'] = np.nan
-    df_all['path_B_aligned_arm_actual_low_costs'] = np.nan
-    df_all['path_A_orthogonal_arm_actual_high_costs'] = np.nan
-    df_all['path_B_orthogonal_arm_actual_high_costs'] = np.nan
-    df_all['path_A_orthogonal_arm_actual_low_costs'] = np.nan
-    df_all['path_B_orthogonal_arm_actual_low_costs'] = np.nan
+    df_all['path_A_aligned_arm_actual_failures'] = np.nan
+    df_all['path_B_aligned_arm_actual_failures'] = np.nan
+    df_all['path_A_aligned_arm_actual_successes'] = np.nan
+    df_all['path_B_aligned_arm_actual_successes'] = np.nan
+    df_all['path_A_orthogonal_arm_actual_failures'] = np.nan
+    df_all['path_B_orthogonal_arm_actual_failures'] = np.nan
+    df_all['path_A_orthogonal_arm_actual_successes'] = np.nan
+    df_all['path_B_orthogonal_arm_actual_successes'] = np.nan
 
     df_all['path_A_aligned_arm_CE_vals'] = np.nan
     df_all['path_B_aligned_arm_CE_vals'] = np.nan
@@ -825,16 +836,16 @@ def load_data(path, ppc = False):
     df_all['path_B_orthogonal_arm_CE_vals'] = np.nan
 
     df_all['total_past_overlaps'] = np.nan
-    df_all['observed_cost'] = np.nan
-    df_all['prev_observed_cost'] = np.nan
-    df_all['day_cost'] = np.nan
+    df_all['observed_value'] = np.nan
+    df_all['prev_observed_value'] = np.nan
+    df_all['day_value'] = np.nan
     df_all['path_len'] = np.nan
     df_all['switched_axis'] = np.nan
     
     ## diffs, where this is always defined as vertical - horizontal
     df_all['past_overlaps_diff'] = np.nan 
-    df_all['actual_high_costs_diff'] = np.nan 
-    df_all['actual_low_costs_diff'] = np.nan
+    df_all['actual_failures_diff'] = np.nan 
+    df_all['actual_successes_diff'] = np.nan
     df_all['net_observed_diff'] = np.nan
     df_all['distr_diff'] = np.nan
     
@@ -941,14 +952,14 @@ def load_data(path, ppc = False):
         agent = CE(mcts_class=MonteCarloTreeSearch_AFC, run_fn=run_grid, ) ## known context if expt 3
         agent.run(hyperparams=None, agent_name='human', df_trials=df_all.loc[df_all['pid'] == pid], envs=envs, yoked=True)
 
-        ## extract cost info
-        df_all.loc[df_all['pid'] == pid, 'observed_cost'] = agent.total_costs.flatten()
-        df_all.loc[df_all['pid'] == pid, 'prev_observed_cost'] = df_all.loc[df_all['pid'] == pid, 'observed_cost'].shift(1)
-        df_all.loc[df_all['pid'] == pid, 'day_cost'] = agent.day_costs.flatten()
+        ## extract observed outcome info
+        df_all.loc[df_all['pid'] == pid, 'observed_value'] = agent.trial_values.flatten()
+        df_all.loc[df_all['pid'] == pid, 'prev_observed_value'] = df_all.loc[df_all['pid'] == pid, 'observed_value'].shift(1)
+        df_all.loc[df_all['pid'] == pid, 'day_value'] = agent.day_values.flatten()
         df_all.loc[df_all['pid'] == pid, 'path_len'] = agent.path_len.flatten()
         
         ## first trial of each day should have no previous trial info?
-        # df_all.loc[(df_all['pid'] == pid) & (df_all['trial'] == 1), 'prev_observed_cost'] = np.nan
+        # df_all.loc[(df_all['pid'] == pid) & (df_all['trial'] == 1), 'prev_observed_value'] = np.nan
         # df_all.loc[(df_all['pid'] == pid) & (df_all['trial'] == 1), 'prev_chose_aligned'] = np.nan
         # df_all.loc[(df_all['pid'] == pid) & (df_all['trial'] == 1), 'prev_chose_orthogonal'] = np.nan
         # df_all.loc[(df_all['pid'] == pid) & (df_all['trial'] == 1), 'prev_chose_vertical'] = np.nan
@@ -959,10 +970,10 @@ def load_data(path, ppc = False):
         df_all.loc[df_all['pid'] == pid, 'path_A_future_overlaps'] = agent.path_future_overlaps[:,:,:,0].flatten()
         df_all.loc[df_all['pid'] == pid, 'path_B_future_overlaps'] = agent.path_future_overlaps[:,:,:,1].flatten()
         df_all.loc[df_all['pid'] == pid, 'total_past_overlaps'] = agent.path_past_overlaps[:,:,:,0].flatten() + agent.path_past_overlaps[:,:,:,1].flatten()
-        df_all.loc[df_all['pid'] == pid, 'path_A_actual_high_costs'] = agent.actual_high_costs[:,:,:,0].flatten()
-        df_all.loc[df_all['pid'] == pid, 'path_B_actual_high_costs'] = agent.actual_high_costs[:,:,:,1].flatten()
-        df_all.loc[df_all['pid'] == pid, 'path_A_actual_low_costs'] = agent.actual_low_costs[:,:,:,0].flatten()
-        df_all.loc[df_all['pid'] == pid, 'path_B_actual_low_costs'] = agent.actual_low_costs[:,:,:,1].flatten()
+        df_all.loc[df_all['pid'] == pid, 'path_A_actual_failures'] = agent.actual_failures[:,:,:,0].flatten()
+        df_all.loc[df_all['pid'] == pid, 'path_B_actual_failures'] = agent.actual_failures[:,:,:,1].flatten()
+        df_all.loc[df_all['pid'] == pid, 'path_A_actual_successes'] = agent.actual_successes[:,:,:,0].flatten()
+        df_all.loc[df_all['pid'] == pid, 'path_B_actual_successes'] = agent.actual_successes[:,:,:,1].flatten()
         df_all.loc[df_all['pid'] == pid, 'path_A_future_rel_overlaps'] = agent.path_future_rel_overlaps[:,:,:,0].flatten()
         df_all.loc[df_all['pid'] == pid, 'path_B_future_rel_overlaps'] = agent.path_future_rel_overlaps[:,:,:,1].flatten()
         df_all.loc[df_all['pid'] == pid, 'path_A_future_irrel_overlaps'] = agent.path_future_irrel_overlaps[:,:,:,0].flatten()
@@ -976,18 +987,18 @@ def load_data(path, ppc = False):
         df_all.loc[df_all['pid'] == pid, 'path_B_aligned_arm_CE_vals'] = agent.aligned_arm_CE_vals[:,:,:,1].flatten()
         df_all.loc[df_all['pid'] == pid, 'path_A_orthogonal_arm_CE_vals'] = agent.orthogonal_arm_CE_vals[:,:,:,0].flatten()
         df_all.loc[df_all['pid'] == pid, 'path_B_orthogonal_arm_CE_vals'] = agent.orthogonal_arm_CE_vals[:,:,:,1].flatten()
-        df_all.loc[df_all['pid'] == pid, 'path_A_aligned_arm_actual_high_costs'] = agent.aligned_arm_actual_high_costs[:,:,:,0].flatten()
-        df_all.loc[df_all['pid'] == pid, 'path_B_aligned_arm_actual_high_costs'] = agent.aligned_arm_actual_high_costs[:,:,:,1].flatten()
-        df_all.loc[df_all['pid'] == pid, 'path_A_aligned_arm_actual_low_costs'] = agent.aligned_arm_actual_low_costs[:,:,:,0].flatten()
-        df_all.loc[df_all['pid'] == pid, 'path_B_aligned_arm_actual_low_costs'] = agent.aligned_arm_actual_low_costs[:,:,:,1].flatten()
-        df_all.loc[df_all['pid'] == pid, 'path_A_aligned_arm_actual_net_costs'] = agent.aligned_arm_actual_net_costs[:,:,:,0].flatten()
-        df_all.loc[df_all['pid'] == pid, 'path_B_aligned_arm_actual_net_costs'] = agent.aligned_arm_actual_net_costs[:,:,:,1].flatten()
-        df_all.loc[df_all['pid'] == pid, 'path_A_orthogonal_arm_actual_high_costs'] = agent.orthogonal_arm_actual_high_costs[:,:,:,0].flatten()
-        df_all.loc[df_all['pid'] == pid, 'path_B_orthogonal_arm_actual_high_costs'] = agent.orthogonal_arm_actual_high_costs[:,:,:,1].flatten()
-        df_all.loc[df_all['pid'] == pid, 'path_A_orthogonal_arm_actual_low_costs'] = agent.orthogonal_arm_actual_low_costs[:,:,:,0].flatten()
-        df_all.loc[df_all['pid'] == pid, 'path_B_orthogonal_arm_actual_low_costs'] = agent.orthogonal_arm_actual_low_costs[:,:,:,1].flatten()
-        df_all.loc[df_all['pid'] == pid, 'path_A_orthogonal_arm_actual_net_costs'] = agent.orthogonal_arm_actual_net_costs[:,:,:,0].flatten()
-        df_all.loc[df_all['pid'] == pid, 'path_B_orthogonal_arm_actual_net_costs'] = agent.orthogonal_arm_actual_net_costs[:,:,:,1].flatten()
+        df_all.loc[df_all['pid'] == pid, 'path_A_aligned_arm_actual_failures'] = agent.aligned_arm_actual_failures[:,:,:,0].flatten()
+        df_all.loc[df_all['pid'] == pid, 'path_B_aligned_arm_actual_failures'] = agent.aligned_arm_actual_failures[:,:,:,1].flatten()
+        df_all.loc[df_all['pid'] == pid, 'path_A_aligned_arm_actual_successes'] = agent.aligned_arm_actual_successes[:,:,:,0].flatten()
+        df_all.loc[df_all['pid'] == pid, 'path_B_aligned_arm_actual_successes'] = agent.aligned_arm_actual_successes[:,:,:,1].flatten()
+        df_all.loc[df_all['pid'] == pid, 'path_A_aligned_arm_actual_net_successes'] = agent.aligned_arm_actual_net_successes[:,:,:,0].flatten()
+        df_all.loc[df_all['pid'] == pid, 'path_B_aligned_arm_actual_net_successes'] = agent.aligned_arm_actual_net_successes[:,:,:,1].flatten()
+        df_all.loc[df_all['pid'] == pid, 'path_A_orthogonal_arm_actual_failures'] = agent.orthogonal_arm_actual_failures[:,:,:,0].flatten()
+        df_all.loc[df_all['pid'] == pid, 'path_B_orthogonal_arm_actual_failures'] = agent.orthogonal_arm_actual_failures[:,:,:,1].flatten()
+        df_all.loc[df_all['pid'] == pid, 'path_A_orthogonal_arm_actual_successes'] = agent.orthogonal_arm_actual_successes[:,:,:,0].flatten()
+        df_all.loc[df_all['pid'] == pid, 'path_B_orthogonal_arm_actual_successes'] = agent.orthogonal_arm_actual_successes[:,:,:,1].flatten()
+        df_all.loc[df_all['pid'] == pid, 'path_A_orthogonal_arm_actual_net_successes'] = agent.orthogonal_arm_actual_net_successes[:,:,:,0].flatten()
+        df_all.loc[df_all['pid'] == pid, 'path_B_orthogonal_arm_actual_net_successes'] = agent.orthogonal_arm_actual_net_successes[:,:,:,1].flatten()
         
         df_all.loc[df_all['pid'] == pid, 'aligned_path_aligned_arm_len'] = agent.aligned_path_aligned_arm_len[:,:,:].flatten()
         df_all.loc[df_all['pid'] == pid, 'aligned_path_orthogonal_arm_len'] = agent.aligned_path_orthogonal_arm_len[:,:,:].flatten()
@@ -997,24 +1008,24 @@ def load_data(path, ppc = False):
         df_all.loc[df_all['pid'] == pid, 'orthogonal_arm_len_diff'] = agent.orthogonal_arm_len_diff[:,:,:].flatten()
 
 
-        df_all.loc[df_all['pid'] == pid, 'aligned_path_aligned_arm_actual_high_costs'] = agent.aligned_path_aligned_arm_actual_high_costs[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'aligned_path_orthogonal_arm_actual_high_costs'] = agent.aligned_path_orthogonal_arm_actual_high_costs[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'orthogonal_path_aligned_arm_actual_high_costs'] = agent.orthogonal_path_aligned_arm_actual_high_costs[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'orthogonal_path_orthogonal_arm_actual_high_costs'] = agent.orthogonal_path_orthogonal_arm_actual_high_costs[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'aligned_path_aligned_arm_actual_low_costs'] = agent.aligned_path_aligned_arm_actual_low_costs[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'aligned_path_orthogonal_arm_actual_low_costs'] = agent.aligned_path_orthogonal_arm_actual_low_costs[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'orthogonal_path_aligned_arm_actual_low_costs'] = agent.orthogonal_path_aligned_arm_actual_low_costs[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'orthogonal_path_orthogonal_arm_actual_low_costs'] = agent.orthogonal_path_orthogonal_arm_actual_low_costs[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'aligned_path_aligned_arm_actual_net_costs'] = agent.aligned_path_aligned_arm_actual_net_costs[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'aligned_path_orthogonal_arm_actual_net_costs'] = agent.aligned_path_orthogonal_arm_actual_net_costs[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'orthogonal_path_aligned_arm_actual_net_costs'] = agent.orthogonal_path_aligned_arm_actual_net_costs[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'orthogonal_path_orthogonal_arm_actual_net_costs'] = agent.orthogonal_path_orthogonal_arm_actual_net_costs[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'aligned_arm_actual_high_costs_diff'] = agent.aligned_arm_actual_high_costs_diff[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'aligned_arm_actual_low_costs_diff'] = agent.aligned_arm_actual_low_costs_diff[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'aligned_arm_actual_net_costs_diff'] = agent.aligned_arm_actual_net_costs_diff[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'orthogonal_arm_actual_high_costs_diff'] = agent.orthogonal_arm_actual_high_costs_diff[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'orthogonal_arm_actual_low_costs_diff'] = agent.orthogonal_arm_actual_low_costs_diff[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'orthogonal_arm_actual_net_costs_diff'] = agent.orthogonal_arm_actual_net_costs_diff[:,:,:].flatten()
+        df_all.loc[df_all['pid'] == pid, 'aligned_path_aligned_arm_actual_failures'] = agent.aligned_path_aligned_arm_actual_failures[:,:,:].flatten()
+        df_all.loc[df_all['pid'] == pid, 'aligned_path_orthogonal_arm_actual_failures'] = agent.aligned_path_orthogonal_arm_actual_failures[:,:,:].flatten()
+        df_all.loc[df_all['pid'] == pid, 'orthogonal_path_aligned_arm_actual_failures'] = agent.orthogonal_path_aligned_arm_actual_failures[:,:,:].flatten()
+        df_all.loc[df_all['pid'] == pid, 'orthogonal_path_orthogonal_arm_actual_failures'] = agent.orthogonal_path_orthogonal_arm_actual_failures[:,:,:].flatten()
+        df_all.loc[df_all['pid'] == pid, 'aligned_path_aligned_arm_actual_successes'] = agent.aligned_path_aligned_arm_actual_successes[:,:,:].flatten()
+        df_all.loc[df_all['pid'] == pid, 'aligned_path_orthogonal_arm_actual_successes'] = agent.aligned_path_orthogonal_arm_actual_successes[:,:,:].flatten()
+        df_all.loc[df_all['pid'] == pid, 'orthogonal_path_aligned_arm_actual_successes'] = agent.orthogonal_path_aligned_arm_actual_successes[:,:,:].flatten()
+        df_all.loc[df_all['pid'] == pid, 'orthogonal_path_orthogonal_arm_actual_successes'] = agent.orthogonal_path_orthogonal_arm_actual_successes[:,:,:].flatten()
+        df_all.loc[df_all['pid'] == pid, 'aligned_path_aligned_arm_actual_net_successes'] = agent.aligned_path_aligned_arm_actual_net_successes[:,:,:].flatten()
+        df_all.loc[df_all['pid'] == pid, 'aligned_path_orthogonal_arm_actual_net_successes'] = agent.aligned_path_orthogonal_arm_actual_net_successes[:,:,:].flatten()
+        df_all.loc[df_all['pid'] == pid, 'orthogonal_path_aligned_arm_actual_net_successes'] = agent.orthogonal_path_aligned_arm_actual_net_successes[:,:,:].flatten()
+        df_all.loc[df_all['pid'] == pid, 'orthogonal_path_orthogonal_arm_actual_net_successes'] = agent.orthogonal_path_orthogonal_arm_actual_net_successes[:,:,:].flatten()
+        df_all.loc[df_all['pid'] == pid, 'aligned_arm_actual_failures_diff'] = agent.aligned_arm_actual_failures_diff[:,:,:].flatten()
+        df_all.loc[df_all['pid'] == pid, 'aligned_arm_actual_successes_diff'] = agent.aligned_arm_actual_successes_diff[:,:,:].flatten()
+        df_all.loc[df_all['pid'] == pid, 'aligned_arm_actual_net_successes_diff'] = agent.aligned_arm_actual_net_successes_diff[:,:,:].flatten()
+        df_all.loc[df_all['pid'] == pid, 'orthogonal_arm_actual_failures_diff'] = agent.orthogonal_arm_actual_failures_diff[:,:,:].flatten()
+        df_all.loc[df_all['pid'] == pid, 'orthogonal_arm_actual_successes_diff'] = agent.orthogonal_arm_actual_successes_diff[:,:,:].flatten()
+        df_all.loc[df_all['pid'] == pid, 'orthogonal_arm_actual_net_successes_diff'] = agent.orthogonal_arm_actual_net_successes_diff[:,:,:].flatten()
 
         df_all.loc[df_all['pid'] == pid, 'aligned_path_aligned_arm_CE_vals'] = agent.aligned_path_aligned_arm_CE_vals[:,:,:].flatten()
         df_all.loc[df_all['pid'] == pid, 'aligned_path_orthogonal_arm_CE_vals'] = agent.aligned_path_orthogonal_arm_CE_vals[:,:,:].flatten()
@@ -1023,16 +1034,16 @@ def load_data(path, ppc = False):
         df_all.loc[df_all['pid'] == pid, 'aligned_arm_CE_vals_diff'] = agent.aligned_arm_CE_vals_diff[:,:,:].flatten()
         df_all.loc[df_all['pid'] == pid, 'orthogonal_arm_CE_vals_diff'] = agent.orthogonal_arm_CE_vals_diff[:,:,:].flatten()
         
-        df_all.loc[df_all['pid'] == pid, 'aligned_path_actual_high_costs'] = agent.aligned_path_actual_high_costs[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'aligned_path_actual_low_costs'] = agent.aligned_path_actual_low_costs[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'aligned_path_actual_net_costs'] = agent.aligned_path_actual_net_costs[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'orthogonal_path_actual_high_costs'] = agent.orthogonal_path_actual_high_costs[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'orthogonal_path_actual_low_costs'] = agent.orthogonal_path_actual_low_costs[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'orthogonal_path_actual_net_costs'] = agent.orthogonal_path_actual_net_costs[:,:,:].flatten()
+        df_all.loc[df_all['pid'] == pid, 'aligned_path_actual_failures'] = agent.aligned_path_actual_failures[:,:,:].flatten()
+        df_all.loc[df_all['pid'] == pid, 'aligned_path_actual_successes'] = agent.aligned_path_actual_successes[:,:,:].flatten()
+        df_all.loc[df_all['pid'] == pid, 'aligned_path_actual_net_successes'] = agent.aligned_path_actual_net_successes[:,:,:].flatten()
+        df_all.loc[df_all['pid'] == pid, 'orthogonal_path_actual_failures'] = agent.orthogonal_path_actual_failures[:,:,:].flatten()
+        df_all.loc[df_all['pid'] == pid, 'orthogonal_path_actual_successes'] = agent.orthogonal_path_actual_successes[:,:,:].flatten()
+        df_all.loc[df_all['pid'] == pid, 'orthogonal_path_actual_net_successes'] = agent.orthogonal_path_actual_net_successes[:,:,:].flatten()
         
-        df_all.loc[df_all['pid'] == pid, 'actual_high_costs_diff'] = agent.actual_high_costs_diff[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'actual_low_costs_diff'] = agent.actual_low_costs_diff[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'actual_net_costs_diff'] = agent.actual_net_costs_diff[:,:,:].flatten()
+        df_all.loc[df_all['pid'] == pid, 'actual_failures_diff'] = agent.actual_failures_diff[:,:,:].flatten()
+        df_all.loc[df_all['pid'] == pid, 'actual_successes_diff'] = agent.actual_successes_diff[:,:,:].flatten()
+        df_all.loc[df_all['pid'] == pid, 'actual_net_successes_diff'] = agent.actual_net_successes_diff[:,:,:].flatten()
 
         
         ## extract CE choices
@@ -1060,16 +1071,16 @@ def load_data(path, ppc = False):
                     , 'past_overlaps_diff'] = df_all.loc[(df_all['aligned_path'] == 'a'), 'path_B_past_overlaps'] - df_all.loc[(df_all['aligned_path'] == 'a'), 'path_A_past_overlaps']
     df_all.loc[(df_all['aligned_path'] == 'b')
                     & (df_all['aligned_path'] == 'b')
-                    , 'actual_high_costs_diff'] = df_all.loc[(df_all['aligned_path'] == 'b'), 'path_A_actual_high_costs'] - df_all.loc[(df_all['aligned_path'] == 'b'), 'path_B_actual_high_costs']
+                    , 'actual_failures_diff'] = df_all.loc[(df_all['aligned_path'] == 'b'), 'path_A_actual_failures'] - df_all.loc[(df_all['aligned_path'] == 'b'), 'path_B_actual_failures']
     df_all.loc[(df_all['aligned_path'] == 'a')
                     & (df_all['aligned_path'] == 'a')
-                    , 'actual_high_costs_diff'] = df_all.loc[(df_all['aligned_path'] == 'a'), 'path_B_actual_high_costs'] - df_all.loc[(df_all['aligned_path'] == 'a'), 'path_A_actual_high_costs']
+                    , 'actual_failures_diff'] = df_all.loc[(df_all['aligned_path'] == 'a'), 'path_B_actual_failures'] - df_all.loc[(df_all['aligned_path'] == 'a'), 'path_A_actual_failures']
     df_all.loc[(df_all['aligned_path'] == 'b')
-                    , 'actual_low_costs_diff'] = df_all.loc[(df_all['aligned_path'] == 'b'), 'path_A_actual_low_costs'] - df_all.loc[(df_all['aligned_path'] == 'b'), 'path_B_actual_low_costs']
+                    , 'actual_successes_diff'] = df_all.loc[(df_all['aligned_path'] == 'b'), 'path_A_actual_successes'] - df_all.loc[(df_all['aligned_path'] == 'b'), 'path_B_actual_successes']
     df_all.loc[(df_all['aligned_path'] == 'a')
-                    , 'actual_low_costs_diff'] = df_all.loc[(df_all['aligned_path'] == 'a'), 'path_B_actual_low_costs'] - df_all.loc[(df_all['aligned_path'] == 'a'), 'path_A_actual_low_costs']
-    df_all['actual_high_costs_total'] = df_all['path_A_actual_high_costs'] + df_all['path_B_actual_high_costs']
-    df_all['actual_low_costs_total'] = df_all['path_A_actual_low_costs'] + df_all['path_B_actual_low_costs']
+                    , 'actual_successes_diff'] = df_all.loc[(df_all['aligned_path'] == 'a'), 'path_B_actual_successes'] - df_all.loc[(df_all['aligned_path'] == 'a'), 'path_A_actual_successes']
+    df_all['actual_failures_total'] = df_all['path_A_actual_failures'] + df_all['path_B_actual_failures']
+    df_all['actual_successes_total'] = df_all['path_A_actual_successes'] + df_all['path_B_actual_successes']
 
     
     ## sanity check: total past overlaps should be the sum of path A and B past overlaps
@@ -1095,36 +1106,36 @@ def load_data(path, ppc = False):
     )
     
     ## get obs on the aligned/orthogonal arm 
-    df_all['aligned_path_aligned_arm_actual_high_costs'] = df_all.apply(
-            lambda row: row['path_A_aligned_arm_actual_high_costs'] if row['aligned_path'] == 'a' else row['path_B_aligned_arm_actual_high_costs'] if row['aligned_path'] == 'b' else np.nan,
+    df_all['aligned_path_aligned_arm_actual_failures'] = df_all.apply(
+            lambda row: row['path_A_aligned_arm_actual_failures'] if row['aligned_path'] == 'a' else row['path_B_aligned_arm_actual_failures'] if row['aligned_path'] == 'b' else np.nan,
             axis=1
         )
-    df_all['aligned_path_aligned_arm_actual_low_costs'] = df_all.apply(
-        lambda row: row['path_A_aligned_arm_actual_low_costs'] if row['aligned_path'] == 'a' else row['path_B_aligned_arm_actual_low_costs'] if row['aligned_path'] == 'b' else np.nan,
+    df_all['aligned_path_aligned_arm_actual_successes'] = df_all.apply(
+        lambda row: row['path_A_aligned_arm_actual_successes'] if row['aligned_path'] == 'a' else row['path_B_aligned_arm_actual_successes'] if row['aligned_path'] == 'b' else np.nan,
         axis=1
     )
-    df_all['orthogonal_path_aligned_arm_actual_high_costs'] = df_all.apply(
-        lambda row: row['path_A_aligned_arm_actual_high_costs'] if row['orthogonal_path'] == 'a' else row['path_B_aligned_arm_actual_high_costs'] if row['orthogonal_path'] == 'b' else np.nan,
+    df_all['orthogonal_path_aligned_arm_actual_failures'] = df_all.apply(
+        lambda row: row['path_A_aligned_arm_actual_failures'] if row['orthogonal_path'] == 'a' else row['path_B_aligned_arm_actual_failures'] if row['orthogonal_path'] == 'b' else np.nan,
         axis=1
     )
-    df_all['orthogonal_path_aligned_arm_actual_low_costs'] = df_all.apply(
-        lambda row: row['path_A_aligned_arm_actual_low_costs'] if row['orthogonal_path'] == 'a' else row['path_B_aligned_arm_actual_low_costs'] if row['orthogonal_path'] == 'b' else np.nan,
+    df_all['orthogonal_path_aligned_arm_actual_successes'] = df_all.apply(
+        lambda row: row['path_A_aligned_arm_actual_successes'] if row['orthogonal_path'] == 'a' else row['path_B_aligned_arm_actual_successes'] if row['orthogonal_path'] == 'b' else np.nan,
         axis=1
     )
-    df_all['aligned_path_orthogonal_arm_actual_high_costs'] = df_all.apply(
-        lambda row: row['path_A_orthogonal_arm_actual_high_costs'] if row['aligned_path'] == 'a' else row['path_B_orthogonal_arm_actual_high_costs'] if row['aligned_path'] == 'b' else np.nan,
+    df_all['aligned_path_orthogonal_arm_actual_failures'] = df_all.apply(
+        lambda row: row['path_A_orthogonal_arm_actual_failures'] if row['aligned_path'] == 'a' else row['path_B_orthogonal_arm_actual_failures'] if row['aligned_path'] == 'b' else np.nan,
         axis=1
     )
-    df_all['aligned_path_orthogonal_arm_actual_low_costs'] = df_all.apply(
-        lambda row: row['path_A_orthogonal_arm_actual_low_costs'] if row['aligned_path'] == 'a' else row['path_B_orthogonal_arm_actual_low_costs'] if row['aligned_path'] == 'b' else np.nan,
+    df_all['aligned_path_orthogonal_arm_actual_successes'] = df_all.apply(
+        lambda row: row['path_A_orthogonal_arm_actual_successes'] if row['aligned_path'] == 'a' else row['path_B_orthogonal_arm_actual_successes'] if row['aligned_path'] == 'b' else np.nan,
         axis=1
     )
-    df_all['orthogonal_path_orthogonal_arm_actual_high_costs'] = df_all.apply(
-        lambda row: row['path_A_orthogonal_arm_actual_high_costs'] if row['orthogonal_path'] == 'a' else row['path_B_orthogonal_arm_actual_high_costs'] if row['orthogonal_path'] == 'b' else np.nan,
+    df_all['orthogonal_path_orthogonal_arm_actual_failures'] = df_all.apply(
+        lambda row: row['path_A_orthogonal_arm_actual_failures'] if row['orthogonal_path'] == 'a' else row['path_B_orthogonal_arm_actual_failures'] if row['orthogonal_path'] == 'b' else np.nan,
         axis=1
     )
-    df_all['orthogonal_path_orthogonal_arm_actual_low_costs'] = df_all.apply(
-        lambda row: row['path_A_orthogonal_arm_actual_low_costs'] if row['orthogonal_path'] == 'a' else row['path_B_orthogonal_arm_actual_low_costs'] if row['orthogonal_path'] == 'b' else np.nan,
+    df_all['orthogonal_path_orthogonal_arm_actual_successes'] = df_all.apply(
+        lambda row: row['path_A_orthogonal_arm_actual_successes'] if row['orthogonal_path'] == 'a' else row['path_B_orthogonal_arm_actual_successes'] if row['orthogonal_path'] == 'b' else np.nan,
         axis=1
     )
     
@@ -1155,20 +1166,20 @@ def load_data(path, ppc = False):
     df_all['future_irrel_overlaps_diff'] = df_all['orthogonal_path_future_irrel_overlaps'] - df_all['aligned_path_future_irrel_overlaps']
 
     ## and totals...
-    df_all['aligned_arm_actual_high_costs_total'] = df_all['orthogonal_path_aligned_arm_actual_high_costs'] + df_all['aligned_path_aligned_arm_actual_high_costs']
-    df_all['aligned_arm_actual_low_costs_total'] = df_all['orthogonal_path_aligned_arm_actual_low_costs'] + df_all['aligned_path_aligned_arm_actual_low_costs']
-    df_all['orthogonal_arm_actual_high_costs_total'] = df_all['orthogonal_path_orthogonal_arm_actual_high_costs'] + df_all['aligned_path_orthogonal_arm_actual_high_costs']
-    df_all['orthogonal_arm_actual_low_costs_total'] = df_all['orthogonal_path_orthogonal_arm_actual_low_costs'] + df_all['aligned_path_orthogonal_arm_actual_low_costs']
+    df_all['aligned_arm_actual_failures_total'] = df_all['orthogonal_path_aligned_arm_actual_failures'] + df_all['aligned_path_aligned_arm_actual_failures']
+    df_all['aligned_arm_actual_successes_total'] = df_all['orthogonal_path_aligned_arm_actual_successes'] + df_all['aligned_path_aligned_arm_actual_successes']
+    df_all['orthogonal_arm_actual_failures_total'] = df_all['orthogonal_path_orthogonal_arm_actual_failures'] + df_all['aligned_path_orthogonal_arm_actual_failures']
+    df_all['orthogonal_arm_actual_successes_total'] = df_all['orthogonal_path_orthogonal_arm_actual_successes'] + df_all['aligned_path_orthogonal_arm_actual_successes']
     df_all['aligned_arm_CE_vals_total'] = df_all['orthogonal_path_aligned_arm_CE_vals'] + df_all['aligned_path_aligned_arm_CE_vals']
     df_all['orthogonal_arm_CE_vals_total'] = df_all['orthogonal_path_orthogonal_arm_CE_vals'] + df_all['aligned_path_orthogonal_arm_CE_vals']
 
-    ## and net obs
-    df_all['aligned_path_aligned_arm_actual_net_costs'] = df_all['aligned_path_aligned_arm_actual_high_costs'] - df_all['aligned_path_aligned_arm_actual_low_costs']
-    df_all['aligned_path_orthogonal_arm_actual_net_costs'] = df_all['aligned_path_orthogonal_arm_actual_high_costs'] - df_all['aligned_path_orthogonal_arm_actual_low_costs']
-    df_all['orthogonal_path_aligned_arm_actual_net_costs'] = df_all['orthogonal_path_aligned_arm_actual_high_costs'] - df_all['orthogonal_path_aligned_arm_actual_low_costs']
-    df_all['orthogonal_path_orthogonal_arm_actual_net_costs'] = df_all['orthogonal_path_orthogonal_arm_actual_high_costs'] - df_all['orthogonal_path_orthogonal_arm_actual_low_costs']
-    df_all['aligned_arm_actual_net_costs_diff'] = df_all['orthogonal_path_aligned_arm_actual_net_costs'] - df_all['aligned_path_aligned_arm_actual_net_costs']
-    df_all['orthogonal_arm_actual_net_costs_diff'] = df_all['orthogonal_path_orthogonal_arm_actual_net_costs'] - df_all['aligned_path_orthogonal_arm_actual_net_costs']
+    ## and net obs (successes - failures)
+    df_all['aligned_path_aligned_arm_actual_net_successes'] = df_all['aligned_path_aligned_arm_actual_successes'] - df_all['aligned_path_aligned_arm_actual_failures']
+    df_all['aligned_path_orthogonal_arm_actual_net_successes'] = df_all['aligned_path_orthogonal_arm_actual_successes'] - df_all['aligned_path_orthogonal_arm_actual_failures']
+    df_all['orthogonal_path_aligned_arm_actual_net_successes'] = df_all['orthogonal_path_aligned_arm_actual_successes'] - df_all['orthogonal_path_aligned_arm_actual_failures']
+    df_all['orthogonal_path_orthogonal_arm_actual_net_successes'] = df_all['orthogonal_path_orthogonal_arm_actual_successes'] - df_all['orthogonal_path_orthogonal_arm_actual_failures']
+    df_all['aligned_arm_actual_net_successes_diff'] = df_all['orthogonal_path_aligned_arm_actual_net_successes'] - df_all['aligned_path_aligned_arm_actual_net_successes']
+    df_all['orthogonal_arm_actual_net_successes_diff'] = df_all['orthogonal_path_orthogonal_arm_actual_net_successes'] - df_all['aligned_path_orthogonal_arm_actual_net_successes']
 
 
     ## remove all non-choices?
@@ -1199,29 +1210,29 @@ def load_data(path, ppc = False):
 
     
     
-    ### make observed_cost meaningful 
+    ### make observed_value meaningful 
 
-    ## how many no-cost squares did P choose?
-    df_all['points'] = np.zeros_like(df_all['observed_cost']) + np.nan
+    ## how many successes (no-cost squares) did P choose?
+    df_all['points'] = np.zeros_like(df_all['observed_value']) + np.nan
     if expt == 'expt_2':
-        df_all['points'] = N + df_all['observed_cost']
+        df_all['points'] = N + df_all['observed_value']
 
     ## how many costs (i.e. tips) did P earn?
     elif expt == 'expt_2_rewards':
-        df_all['points'] = -df_all['observed_cost']
+        df_all['points'] = -df_all['observed_value']
 
     ## regret
     df_all['regret'] = np.nan
     if expt == 'expt_2':
         df_all['regret'] = df_all.apply(
-            lambda row: (N + row['path_A_actual_cost'] if (row['better_path']=='a') else
-                 N + row['path_B_actual_cost'] if (row['better_path']=='b') else
+            lambda row: (N + row['path_A_actual_value'] if (row['better_path']=='a') else
+                 N + row['path_B_actual_value'] if (row['better_path']=='b') else
                     np.nan) - row['points'], axis=1
         )
     elif expt == 'expt_2_rewards':
         df_all['regret'] = df_all.apply(
-            lambda row: (-row['path_A_actual_cost'] if (row['better_path']=='a') else
-                 -row['path_B_actual_cost'] if (row['better_path']=='b') else
+            lambda row: (-row['path_A_actual_value'] if (row['better_path']=='a') else
+                 -row['path_B_actual_value'] if (row['better_path']=='b') else
                     np.nan) - row['points'], axis=1
         )
 
@@ -1297,7 +1308,7 @@ def loocv_split(df, iv='city'):
 
 
 
-## get the difference between the distributions over total costs for the two paths, given raw samples
+## get the difference between the distributions over total values for the two paths, given raw samples
 def path_distr_diff(samples_A, samples_B, metric='OT', one_sided=None):
     
     ### calculate metrics from samples
@@ -1320,63 +1331,3 @@ def path_distr_diff(samples_A, samples_B, metric='OT', one_sided=None):
         raise ValueError(f"Unknown metric: {metric}")
 
     return dist
-
-
-## data-saving/dict stuff
-data_keys = [
-    'agent',
-    'day',
-    'grid',
-    'trial',
-    'start',
-    'goal',
-    'costs',
-    'path_A',
-    'path_B',
-    'path_A_expected_cost',
-    'path_B_expected_cost',
-    'path_A_actual_cost',
-    'path_B_actual_cost',
-    'abstract_sequence_A',
-    'abstract_sequence_B',
-    'path_A_future_overlap',
-    'path_B_future_overlap',
-    'context_prior',
-    'context_posterior',
-    'optimal_costs',
-    'actions',
-    'CE_actions',
-    'distr_diff',
-    'optimal_actions',
-    'total_cost',
-    'total_optimal_cost',
-    'action_score',
-    'cost_ratio',
-    'n_steps',
-    'actual_trajectory',
-    'optimal_trajectory',
-    'observations',
-    'discounted_costs',
-    'total_discounted_cost',
-    'discounted_optimal_costs',
-    'total_discounted_optimal_cost',
-    'expected_LD',
-    'expected_KL',
-    'Q_values',
-    'choice_probs',
-    'leaf_visits',
-    'CE_Q_values',
-]
-
-## misc grid keys
-grid_keys = [
-    # 'grid',
-    # 'env',
-    'p_costs',
-    'path_states',
-    'path_actions',
-    'starts',
-    'goals',
-    'context',
-    'p0_overlaps'
-]
