@@ -1219,15 +1219,6 @@ def load_data(path, ppc = False):
     df_all['path_A_orthogonal_arm_actual_low_costs'] = np.nan
     df_all['path_B_orthogonal_arm_actual_low_costs'] = np.nan
 
-    df_all['path_A_aligned_arm_gen_high_costs'] = np.nan
-    df_all['path_B_aligned_arm_gen_high_costs'] = np.nan
-    df_all['path_A_aligned_arm_gen_low_costs'] = np.nan
-    df_all['path_B_aligned_arm_gen_low_costs'] = np.nan
-    df_all['path_A_orthogonal_arm_gen_high_costs'] = np.nan
-    df_all['path_B_orthogonal_arm_gen_high_costs'] = np.nan
-    df_all['path_A_orthogonal_arm_gen_low_costs'] = np.nan
-    df_all['path_B_orthogonal_arm_gen_low_costs'] = np.nan
-
     df_all['path_A_aligned_arm_CE_vals'] = np.nan
     df_all['path_B_aligned_arm_CE_vals'] = np.nan
     df_all['path_A_orthogonal_arm_CE_vals'] = np.nan
@@ -1388,14 +1379,7 @@ def load_data(path, ppc = False):
         df_all.loc[df_all['pid'] == pid, 'path_B_aligned_arm_len'] = agent.aligned_arm_len[:,:,:,1].flatten()
         df_all.loc[df_all['pid'] == pid, 'path_A_orthogonal_arm_len'] = agent.orthogonal_arm_len[:,:,:,0].flatten()
         df_all.loc[df_all['pid'] == pid, 'path_B_orthogonal_arm_len'] = agent.orthogonal_arm_len[:,:,:,1].flatten()
-        df_all.loc[df_all['pid'] == pid, 'path_A_aligned_arm_gen_high_costs'] = agent.aligned_arm_gen_high_costs[:,:,:,0].flatten()
-        df_all.loc[df_all['pid'] == pid, 'path_B_aligned_arm_gen_high_costs'] = agent.aligned_arm_gen_high_costs[:,:,:,1].flatten()
-        df_all.loc[df_all['pid'] == pid, 'path_A_aligned_arm_gen_low_costs'] = agent.aligned_arm_gen_low_costs[:,:,:,0].flatten()
-        df_all.loc[df_all['pid'] == pid, 'path_B_aligned_arm_gen_low_costs'] = agent.aligned_arm_gen_low_costs[:,:,:,1].flatten()
-        df_all.loc[df_all['pid'] == pid, 'path_A_orthogonal_arm_gen_high_costs'] = agent.orthogonal_arm_gen_high_costs[:,:,:,0].flatten()
-        df_all.loc[df_all['pid'] == pid, 'path_B_orthogonal_arm_gen_high_costs'] = agent.orthogonal_arm_gen_high_costs[:,:,:,1].flatten()
-        df_all.loc[df_all['pid'] == pid, 'path_A_orthogonal_arm_gen_low_costs'] = agent.orthogonal_arm_gen_low_costs[:,:,:,0].flatten()
-        df_all.loc[df_all['pid'] == pid, 'path_B_orthogonal_arm_gen_low_costs'] = agent.orthogonal_arm_gen_low_costs[:,:,:,1].flatten()
+
         df_all.loc[df_all['pid'] == pid, 'path_A_aligned_arm_CE_vals'] = agent.aligned_arm_CE_vals[:,:,:,0].flatten()
         df_all.loc[df_all['pid'] == pid, 'path_B_aligned_arm_CE_vals'] = agent.aligned_arm_CE_vals[:,:,:,1].flatten()
         df_all.loc[df_all['pid'] == pid, 'path_A_orthogonal_arm_CE_vals'] = agent.orthogonal_arm_CE_vals[:,:,:,0].flatten()
@@ -1440,32 +1424,12 @@ def load_data(path, ppc = False):
         df_all.loc[df_all['pid'] == pid, 'orthogonal_arm_actual_low_costs_diff'] = agent.orthogonal_arm_actual_low_costs_diff[:,:,:].flatten()
         df_all.loc[df_all['pid'] == pid, 'orthogonal_arm_actual_net_costs_diff'] = agent.orthogonal_arm_actual_net_costs_diff[:,:,:].flatten()
 
-        df_all.loc[df_all['pid'] == pid, 'aligned_path_aligned_arm_gen_high_costs'] = agent.aligned_path_aligned_arm_gen_high_costs[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'aligned_path_orthogonal_arm_gen_high_costs'] = agent.aligned_path_orthogonal_arm_gen_high_costs[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'orthogonal_path_aligned_arm_gen_high_costs'] = agent.orthogonal_path_aligned_arm_gen_high_costs[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'orthogonal_path_orthogonal_arm_gen_high_costs'] = agent.orthogonal_path_orthogonal_arm_gen_high_costs[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'aligned_path_aligned_arm_gen_low_costs'] = agent.aligned_path_aligned_arm_gen_low_costs[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'aligned_path_orthogonal_arm_gen_low_costs'] = agent.aligned_path_orthogonal_arm_gen_low_costs[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'orthogonal_path_aligned_arm_gen_low_costs'] = agent.orthogonal_path_aligned_arm_gen_low_costs[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'orthogonal_path_orthogonal_arm_gen_low_costs'] = agent.orthogonal_path_orthogonal_arm_gen_low_costs[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'aligned_arm_gen_high_costs_diff'] = agent.aligned_arm_gen_high_costs_diff[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'aligned_arm_gen_low_costs_diff'] = agent.aligned_arm_gen_low_costs_diff[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'orthogonal_arm_gen_high_costs_diff'] = agent.orthogonal_arm_gen_high_costs_diff[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'orthogonal_arm_gen_low_costs_diff'] = agent.orthogonal_arm_gen_low_costs_diff[:,:,:].flatten()
-
         df_all.loc[df_all['pid'] == pid, 'aligned_path_aligned_arm_CE_vals'] = agent.aligned_path_aligned_arm_CE_vals[:,:,:].flatten()
         df_all.loc[df_all['pid'] == pid, 'aligned_path_orthogonal_arm_CE_vals'] = agent.aligned_path_orthogonal_arm_CE_vals[:,:,:].flatten()
         df_all.loc[df_all['pid'] == pid, 'orthogonal_path_aligned_arm_CE_vals'] = agent.orthogonal_path_aligned_arm_CE_vals[:,:,:].flatten()
         df_all.loc[df_all['pid'] == pid, 'orthogonal_path_orthogonal_arm_CE_vals'] = agent.orthogonal_path_orthogonal_arm_CE_vals[:,:,:].flatten()
         df_all.loc[df_all['pid'] == pid, 'aligned_arm_CE_vals_diff'] = agent.aligned_arm_CE_vals_diff[:,:,:].flatten()
         df_all.loc[df_all['pid'] == pid, 'orthogonal_arm_CE_vals_diff'] = agent.orthogonal_arm_CE_vals_diff[:,:,:].flatten()
-
-        df_all.loc[df_all['pid'] == pid, 'aligned_path_gen_high_costs'] = agent.aligned_path_gen_high_costs[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'aligned_path_gen_low_costs'] = agent.aligned_path_gen_low_costs[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'aligned_path_gen_net_costs'] = agent.aligned_path_gen_net_costs[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'orthogonal_path_gen_high_costs'] = agent.orthogonal_path_gen_high_costs[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'orthogonal_path_gen_low_costs'] = agent.orthogonal_path_gen_low_costs[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'orthogonal_path_gen_net_costs'] = agent.orthogonal_path_gen_net_costs[:,:,:].flatten()
         
         df_all.loc[df_all['pid'] == pid, 'aligned_path_actual_high_costs'] = agent.aligned_path_actual_high_costs[:,:,:].flatten()
         df_all.loc[df_all['pid'] == pid, 'aligned_path_actual_low_costs'] = agent.aligned_path_actual_low_costs[:,:,:].flatten()
@@ -1474,21 +1438,9 @@ def load_data(path, ppc = False):
         df_all.loc[df_all['pid'] == pid, 'orthogonal_path_actual_low_costs'] = agent.orthogonal_path_actual_low_costs[:,:,:].flatten()
         df_all.loc[df_all['pid'] == pid, 'orthogonal_path_actual_net_costs'] = agent.orthogonal_path_actual_net_costs[:,:,:].flatten()
         
-        df_all.loc[df_all['pid'] == pid, 'gen_high_costs_diff'] = agent.gen_high_costs_diff[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'gen_low_costs_diff'] = agent.gen_low_costs_diff[:,:,:].flatten()
-        df_all.loc[df_all['pid'] == pid, 'gen_net_costs_diff'] = agent.gen_net_costs_diff[:,:,:].flatten()
-        
         df_all.loc[df_all['pid'] == pid, 'actual_high_costs_diff'] = agent.actual_high_costs_diff[:,:,:].flatten()
         df_all.loc[df_all['pid'] == pid, 'actual_low_costs_diff'] = agent.actual_low_costs_diff[:,:,:].flatten()
         df_all.loc[df_all['pid'] == pid, 'actual_net_costs_diff'] = agent.actual_net_costs_diff[:,:,:].flatten()
-
-
-
-        ## quick check that diff between gen_costs matches agent.orthogonal_arm_gen_high_costs_diff
-        assert np.allclose(abs(df_all.loc[df_all['pid'] == pid, 'path_A_aligned_arm_gen_high_costs'] - df_all.loc[df_all['pid'] == pid, 'path_B_aligned_arm_gen_high_costs']), abs(agent.aligned_arm_gen_high_costs_diff.flatten())) , 'Mismatch in aligned arm gen high costs diff: {} vs {}'.format((df_all.loc[df_all['pid'] == pid, 'path_A_aligned_arm_gen_high_costs'] - df_all.loc[df_all['pid'] == pid, 'path_B_aligned_arm_gen_high_costs']), agent.aligned_arm_gen_high_costs_diff.flatten())
-        assert np.allclose(abs(df_all.loc[df_all['pid'] == pid, 'path_A_aligned_arm_gen_low_costs'] - df_all.loc[df_all['pid'] == pid, 'path_B_aligned_arm_gen_low_costs']), abs(agent.aligned_arm_gen_low_costs_diff.flatten())) , 'Mismatch in aligned arm gen low costs diff: {} vs {}'.format((df_all.loc[df_all['pid'] == pid, 'path_A_aligned_arm_gen_low_costs'] - df_all.loc[df_all['pid'] == pid, 'path_B_aligned_arm_gen_low_costs']), agent.aligned_arm_gen_low_costs_diff.flatten())
-        assert np.allclose(abs(df_all.loc[df_all['pid'] == pid, 'path_A_orthogonal_arm_gen_high_costs'] - df_all.loc[df_all['pid'] == pid, 'path_B_orthogonal_arm_gen_high_costs']), abs(agent.orthogonal_arm_gen_high_costs_diff.flatten())) , 'Mismatch in orthogonal arm gen high costs diff: {} vs {}'.format((df_all.loc[df_all['pid'] == pid, 'path_A_orthogonal_arm_gen_high_costs'] - df_all.loc[df_all['pid'] == pid, 'path_B_orthogonal_arm_gen_high_costs']), agent.orthogonal_arm_gen_high_costs_diff.flatten())
-        assert np.allclose(abs(df_all.loc[df_all['pid'] == pid, 'path_A_orthogonal_arm_gen_low_costs'] - df_all.loc[df_all['pid'] == pid, 'path_B_orthogonal_arm_gen_low_costs']), abs(agent.orthogonal_arm_gen_low_costs_diff.flatten())) , 'Mismatch in orthogonal arm gen low costs diff: {} vs {}'.format((df_all.loc[df_all['pid'] == pid, 'path_A_orthogonal_arm_gen_low_costs'] - df_all.loc[df_all['pid'] == pid, 'path_B_orthogonal_arm_gen_low_costs']), agent.orthogonal_arm_gen_low_costs_diff.flatten())
 
         
         ## extract CE choices
@@ -1629,7 +1581,6 @@ def load_data(path, ppc = False):
 
 
     ## diffs (orthogonal - aligned)
-    assert np.allclose(df_all['aligned_arm_gen_high_costs_diff'], df_all['orthogonal_path_aligned_arm_gen_high_costs'] - df_all['aligned_path_aligned_arm_gen_high_costs']), 'Mismatch in aligned arm gen high costs diff: {} vs {}'.format(df_all['aligned_arm_gen_high_costs_diff'], df_all['orthogonal_path_aligned_arm_gen_high_costs'] - df_all['aligned_path_aligned_arm_gen_high_costs']) ##e.g. 
     assert np.allclose(df_all['aligned_arm_CE_vals_diff'], df_all['orthogonal_path_aligned_arm_CE_vals'] - df_all['aligned_path_aligned_arm_CE_vals'], equal_nan=True), 'Mismatch in aligned arm CE vals diff'
     assert np.allclose(df_all['orthogonal_arm_CE_vals_diff'], df_all['orthogonal_path_orthogonal_arm_CE_vals'] - df_all['aligned_path_orthogonal_arm_CE_vals'], equal_nan=True), 'Mismatch in orthogonal arm CE vals diff'
     df_all['future_rel_overlaps_diff'] = df_all['orthogonal_path_future_rel_overlaps'] - df_all['aligned_path_future_rel_overlaps']
@@ -1640,10 +1591,6 @@ def load_data(path, ppc = False):
     df_all['aligned_arm_actual_low_costs_total'] = df_all['orthogonal_path_aligned_arm_actual_low_costs'] + df_all['aligned_path_aligned_arm_actual_low_costs']
     df_all['orthogonal_arm_actual_high_costs_total'] = df_all['orthogonal_path_orthogonal_arm_actual_high_costs'] + df_all['aligned_path_orthogonal_arm_actual_high_costs']
     df_all['orthogonal_arm_actual_low_costs_total'] = df_all['orthogonal_path_orthogonal_arm_actual_low_costs'] + df_all['aligned_path_orthogonal_arm_actual_low_costs']
-    df_all['aligned_arm_gen_high_costs_total'] = df_all['orthogonal_path_aligned_arm_gen_high_costs'] + df_all['aligned_path_aligned_arm_gen_high_costs']
-    df_all['aligned_arm_gen_low_costs_total'] = df_all['orthogonal_path_aligned_arm_gen_low_costs'] + df_all['aligned_path_aligned_arm_gen_low_costs']
-    df_all['orthogonal_arm_gen_high_costs_total'] = df_all['orthogonal_path_orthogonal_arm_gen_high_costs'] + df_all['aligned_path_orthogonal_arm_gen_high_costs']
-    df_all['orthogonal_arm_gen_low_costs_total'] = df_all['orthogonal_path_orthogonal_arm_gen_low_costs'] + df_all['aligned_path_orthogonal_arm_gen_low_costs']
     df_all['aligned_arm_CE_vals_total'] = df_all['orthogonal_path_aligned_arm_CE_vals'] + df_all['aligned_path_aligned_arm_CE_vals']
     df_all['orthogonal_arm_CE_vals_total'] = df_all['orthogonal_path_orthogonal_arm_CE_vals'] + df_all['aligned_path_orthogonal_arm_CE_vals']
 
@@ -1652,14 +1599,9 @@ def load_data(path, ppc = False):
     df_all['aligned_path_orthogonal_arm_actual_net_costs'] = df_all['aligned_path_orthogonal_arm_actual_high_costs'] - df_all['aligned_path_orthogonal_arm_actual_low_costs']
     df_all['orthogonal_path_aligned_arm_actual_net_costs'] = df_all['orthogonal_path_aligned_arm_actual_high_costs'] - df_all['orthogonal_path_aligned_arm_actual_low_costs']
     df_all['orthogonal_path_orthogonal_arm_actual_net_costs'] = df_all['orthogonal_path_orthogonal_arm_actual_high_costs'] - df_all['orthogonal_path_orthogonal_arm_actual_low_costs']
-    df_all['aligned_path_aligned_arm_gen_net_costs'] = df_all['aligned_path_aligned_arm_gen_high_costs'] - df_all['aligned_path_aligned_arm_gen_low_costs']
-    df_all['aligned_path_orthogonal_arm_gen_net_costs'] = df_all['aligned_path_orthogonal_arm_gen_high_costs'] - df_all['aligned_path_orthogonal_arm_gen_low_costs']
-    df_all['orthogonal_path_aligned_arm_gen_net_costs'] = df_all['orthogonal_path_aligned_arm_gen_high_costs'] - df_all['orthogonal_path_aligned_arm_gen_low_costs']
-    df_all['orthogonal_path_orthogonal_arm_gen_net_costs'] = df_all['orthogonal_path_orthogonal_arm_gen_high_costs'] - df_all['orthogonal_path_orthogonal_arm_gen_low_costs']
     df_all['aligned_arm_actual_net_costs_diff'] = df_all['orthogonal_path_aligned_arm_actual_net_costs'] - df_all['aligned_path_aligned_arm_actual_net_costs']
     df_all['orthogonal_arm_actual_net_costs_diff'] = df_all['orthogonal_path_orthogonal_arm_actual_net_costs'] - df_all['aligned_path_orthogonal_arm_actual_net_costs']
-    df_all['aligned_arm_gen_net_costs_diff'] = df_all['orthogonal_path_aligned_arm_gen_net_costs'] - df_all['aligned_path_aligned_arm_gen_net_costs']
-    df_all['orthogonal_arm_gen_net_costs_diff'] = df_all['orthogonal_path_orthogonal_arm_gen_net_costs'] - df_all['aligned_path_orthogonal_arm_gen_net_costs']
+    
 
     ## remove all non-choices?
     # df_all = df_all[df_all['path_chosen'].notna()]
