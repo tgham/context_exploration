@@ -15,13 +15,9 @@ import heapq
 import copy
 from collections import defaultdict
 from IPython.display import display, clear_output
-from utils import *
-from scipy.stats import rankdata, truncnorm
-from scipy.linalg import cholesky
-from base_kernels import *
+from BAMCP.utils import *
 from itertools import permutations, combinations
-from samplers import GridSampler
-from numba import njit
+from BAMCP.samplers import GridSampler
 
 
 

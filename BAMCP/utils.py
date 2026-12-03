@@ -3,7 +3,7 @@ import gymnasium as gym
 from gymnasium import spaces
 from gymnasium.envs.registration import register, registry
 import numpy as np
-from MCTS import MonteCarloTreeSearch_AFC
+from BAMCP.MCTS import MonteCarloTreeSearch_AFC
 from plotter import *
 import matplotlib.pyplot as plt
 from matplotlib import animation
@@ -328,8 +328,8 @@ def generate_ppt_sequence(p, n_cities, n_days, n_trials, expt_info, beta_params,
 
 
 def load_data(path, ppc = False):
-    from agents import BAMCP, CE ## for later simulation
-    from runners import run_grid
+    from BAMCP.agents import BAMCP, CE ## for later simulation
+    from BAMCP.runners import run_grid
     fieldnames = [
         "pid", 
         "trial", "city", "path_chosen", "button_pressed", "reaction_time_ms", 
@@ -827,8 +827,6 @@ def load_data(path, ppc = False):
     df_all['total_past_overlaps'] = np.nan
     df_all['observed_cost'] = np.nan
     df_all['prev_observed_cost'] = np.nan
-    df_all['path_quality'] = np.nan
-    df_all['prev_path_quality'] = np.nan
     df_all['day_cost'] = np.nan
     df_all['path_len'] = np.nan
     df_all['switched_axis'] = np.nan
@@ -941,19 +939,16 @@ def load_data(path, ppc = False):
             known_context = True
         # agent = CE(context_prior=context_prior, known_context=known_context)
         agent = CE(mcts_class=MonteCarloTreeSearch_AFC, run_fn=run_grid, ) ## known context if expt 3
-        agent.run(hyperparams=None, agent_name='human', df_trials=df_all.loc[df_all['pid'] == pid], envs=envs, fit=False, yoked=True)
+        agent.run(hyperparams=None, agent_name='human', df_trials=df_all.loc[df_all['pid'] == pid], envs=envs, yoked=True)
 
         ## extract cost info
         df_all.loc[df_all['pid'] == pid, 'observed_cost'] = agent.total_costs.flatten()
         df_all.loc[df_all['pid'] == pid, 'prev_observed_cost'] = df_all.loc[df_all['pid'] == pid, 'observed_cost'].shift(1)
         df_all.loc[df_all['pid'] == pid, 'day_cost'] = agent.day_costs.flatten()
         df_all.loc[df_all['pid'] == pid, 'path_len'] = agent.path_len.flatten()
-        df_all.loc[df_all['pid'] == pid, 'path_quality'] = agent.path_quality.flatten()
-        df_all.loc[df_all['pid'] == pid, 'prev_path_quality'] = df_all.loc[df_all['pid'] == pid, 'path_quality'].shift(1)
         
         ## first trial of each day should have no previous trial info?
         # df_all.loc[(df_all['pid'] == pid) & (df_all['trial'] == 1), 'prev_observed_cost'] = np.nan
-        # df_all.loc[(df_all['pid'] == pid) & (df_all['trial'] == 1), 'prev_path_quality'] = np.nan
         # df_all.loc[(df_all['pid'] == pid) & (df_all['trial'] == 1), 'prev_chose_aligned'] = np.nan
         # df_all.loc[(df_all['pid'] == pid) & (df_all['trial'] == 1), 'prev_chose_orthogonal'] = np.nan
         # df_all.loc[(df_all['pid'] == pid) & (df_all['trial'] == 1), 'prev_chose_vertical'] = np.nan

@@ -14,9 +14,9 @@ import warnings
 import heapq 
 from collections import defaultdict
 from IPython.display import display, clear_output
-from utils import *
+from BAMCP.utils import *
 from scipy.special import beta, logsumexp, digamma, comb, betaln
-from MCTS import *
+from BAMCP.MCTS import *
 
 
 ### base model shared by BAMCP and CE 
