@@ -315,7 +315,6 @@ def simulate_data(params: Dict[str, float], envs: Dict, seed: Optional[int] = No
         agent_name="BAMCP",
         df_trials=None,
         envs=envs,
-        fit=False,
         yoked=False,
         progress=False,
     )
@@ -1073,7 +1072,7 @@ def worker_ppc(pid, env_id, params, seed, draw=0):
     )
     sim_out = bamcp.run(
         HYPERPARAMS, agent_name="BAMCP", df_trials=None,
-        envs=envs, fit=False, yoked=False, progress=False,
+        envs=envs, yoked=False, progress=False,
     )
 
     df = pd.DataFrame(dict(sim_out))

@@ -31,8 +31,6 @@ import os
 from tqdm.auto import tqdm
 import copy
 from scipy.stats import wasserstein_distance # Tool for OT/Wasserstein
-# from agents import Farmer
-
 
 ## monkeypatch pandas describe() to include 'sem' and 95% CI rows for numeric columns
 import pandas.core.methods.describe as _pd_describe
@@ -139,65 +137,6 @@ def make_gittins_bandit_env(n_arms=2, n_trials=20, alpha=1, beta=1, gam=0.4737, 
 
 ### misc utils
 
-## value iteration
-@njit
-def value_iteration(dp_costs, goal, max_iters=1000, theta=0.0001, discount=0.99):
-    N = len(dp_costs)
-    n_actions = 4
-
-    # Action directions
-    action_directions = np.array([[1, 0], [0, 1], [-1, 0], [0, -1]])
-
-    # Initialize tables
-    V = np.zeros((N, N))
-    A = np.zeros((N, N), dtype=np.int32)
-    Q = np.full((N, N, n_actions), np.nan)
-
-    # Set cost of the goal to 0
-    goal_x, goal_y = goal
-
-    for i in range(max_iters):
-        delta = 0
-
-        for x in range(N):
-            for y in range(N):
-                if x == goal_x and y == goal_y:
-                    continue
-
-                v = V[x, y]
-
-                # Compute Q-values for all valid actions in one loop
-                for a in range(n_actions):
-                    next_x = x + action_directions[a][0]
-                    next_y = y + action_directions[a][1]
-
-                    if 0 <= next_x < N and 0 <= next_y < N:
-                        Q[x, y, a] = dp_costs[next_x, next_y] + discount * V[next_x, next_y]
-                    else:
-                        Q[x, y, a] = np.nan
-
-                # Update value and action tables
-                max_q = np.nanmax(Q[x, y])
-                V[x, y] = max_q
-                best_actions = np.where(Q[x, y] == max_q)[0]
-                A[x, y] = np.random.choice(best_actions)
-
-                # Update convergence threshold
-                delta = max(delta, abs(v - max_q))
-
-        if delta < theta:
-            break
-
-    return V, Q, A
-
-
-## calculate the angle between two nodes
-def node_angle(a,b):
-    rad = np.arctan2(b[1]-a[1], b[0]-a[0])
-    ang = np.abs(np.degrees(rad))
-    ang%=90
-    return ang
-
 
 ## parse strings to lists
 def parse_lists(df):
@@ -218,128 +157,6 @@ def parse_np(df):
             pass
     return df
 
-
-## KL divergence between prior and posterior samples, where samples as assumed to be multivariate Gaussians
-def KL_divergence(x, y):
-    '''x is the prior, y is the posterior'''
-
-    ## calculate gaussian terms
-    cov_x = np.cov(x)
-    cov_y = np.cov(y)
-    mu_x = np.mean(x, axis=1)
-    mu_y = np.mean(y, axis=1)
-    d = len(mu_x)
-    assert d == cov_x.shape[0], "Mean and covariance dimensions do not match"
-
-    ## trace term
-    inv_cov_y = np.linalg.inv(cov_y)
-    trace_term = np.trace(inv_cov_y @ cov_x)
-
-    ## log determinant term
-    log_det_x = np.linalg.slogdet(cov_x)[1]
-    log_det_y = np.linalg.slogdet(cov_y)[1]
-    LD_term = log_det_y - log_det_x
-
-    ## mu term
-    mean_diff = mu_y - mu_x
-    mean_term = mean_diff.T @ inv_cov_y @ mean_diff
-
-    ## combine
-    KL = 0.5* (trace_term - d + LD_term + mean_term) 
-
-    return KL
-
-
-## parallel function for uncertainty tests
-def KL_sim(obs_set, t, farmer, n_samples, plotting = False):
-
-    ## get expt + sampler info
-    N = farmer.N
-    n_trials = 2 ## arbitrary
-    expt = farmer.expt
-    expt_info = {
-        'type': expt,
-        'same_SGs': True,
-    }
-    n_iter = 10
-    lazy = False
-    CE = False
-
-    ## get prior samples
-    beta_params = {
-        'alpha_row': farmer.alpha_row,
-        'beta_row': farmer.beta_row,
-        'alpha_col': farmer.alpha_col,
-        'beta_col': farmer.beta_col
-        }
-    prior_p_samples = farmer.all_posterior_ps
-    prior_q_samples = farmer.all_posterior_qs
-    prior_samples = np.vstack([prior_p_samples.T, prior_q_samples.T])
-
-    ## save the posterior means
-    all_posterior_mean_p_costs = []
-
-    ## reset env
-    env = make_env(N, n_trials,expt_info, beta_params)
-    env.reset()
-
-    ## loop through obs sets
-    KLs = []
-    n_seqs = len(obs_set)
-    for a, obs in enumerate(obs_set):
-        if plotting and a==n_seqs-1:
-            fig, axs = plt.subplots(1,5, figsize = (20, 5))
-        costs = []
-        for oi, o in enumerate(obs):
-            o_tmp = o[:2].astype(int)
-            # costs.append(env.get_cost(o_tmp))
-            # costs.append(arbitrary_costs[oi])
-            costs.append(env.costs[o_tmp[0], o_tmp[1]])
-        obs[:,2] = costs
-        env.set_obs(obs)
-
-        ## farmer generates new set of root samples, given the obs
-        farmer = Farmer(N)
-        farmer.get_env_info(env)
-        farmer.root_samples(farmer.obs, n_samples,n_iter, lazy=lazy,CE=False)
-        posterior_p_samples = farmer.all_posterior_ps
-        posterior_q_samples = farmer.all_posterior_qs
-        posterior_samples = np.vstack([posterior_p_samples.T, posterior_q_samples.T])
-        all_posterior_mean_p_costs.append(farmer.posterior_mean_p_cost)
-        
-        ## plot posterior
-        if plotting and a==n_seqs-1:
-            # plot_r(farmer.posterior_mean_p_cost, axs[a,1], title = 'Posterior reward distribution\nmean root sample\npost obs')
-            plot_r(farmer.posterior_mean_p_cost, axs[0], title = 'Posterior reward distribution\nmean root sample\npost obs')
-            plot_obs(env.obs, ax = axs[0], text=True)
-            # plot_obs(env.obs, ax = axs[a,1], text=True)
-            
-            ## plot the prior and posterior KDEs of row and column parameters
-            for n in range(N):
-                sns.kdeplot(prior_p_samples[:,n], ax=axs[1], fill=True)
-                sns.kdeplot(posterior_p_samples[:,n], ax=axs[2], fill=True)
-                sns.kdeplot(prior_q_samples[:,n], ax=axs[3], fill=True)
-                sns.kdeplot(posterior_q_samples[:,n], ax=axs[4], fill=True)
-            axs[1].set_title('prior p')
-            axs[2].set_title('posterior p')
-            axs[3].set_title('prior q')
-            axs[4].set_title('posterior q')
-
-        ## KL divergence
-        # KL = KL_divergence(prior_samples, posterior_samples)
-        KL = KL_divergence(posterior_samples, prior_samples)
-        KLs.append(KL)
-        # KLs[t,a] = KL
-        # print('KL after obs along ',axes[a],':',KL)
-
-        ## plot formatting
-        if plotting and a==n_seqs-1:
-            plt.suptitle('KL = '+str(np.round(KL,2)), fontsize = 20)
-            plt.tight_layout()
-            plt.show()
-    all_posterior_mean_p_costs = np.array(all_posterior_mean_p_costs)
-
-    return KLs, obs_set, all_posterior_mean_p_costs, t
 
 
 ## profiling
@@ -373,16 +190,6 @@ def profile_func(func, *args, **kwargs):
 
     print(f"Profiling complete. Visualization saved as {png_file}")
 
-
-## JIT-compiled function for moving to the next state
-@njit
-def get_next_state(current, direction, N):
-    next_state = np.clip(
-        current + direction,
-        0,
-        N - 1
-    )
-    return next_state
 
 ## func for generating a single participant
 def generate_ppt_sequence(p, n_cities, n_days, n_trials, expt_info, beta_params, n_afc, N, save_path=None):
@@ -497,16 +304,8 @@ def generate_ppt_sequence(p, n_cities, n_days, n_trials, expt_info, beta_params,
     
     # i.e. just expt optimisation
     if save_path is None:
-        # with open('useful_saves/expt_optimisation/simulated_envs/ppt_'+str(p)+'_envs.pkl', 'wb') as f:
-        # with open('useful_saves/expt_optimisation/simulated_env_objects/expt_2_env_objects_' + str(p) + '.pkl', 'wb') as f:
-        #     pickle.dump(env_objects, f)
-        # return df_expt
-        # save_path = 'useful_saves/expt_optimisation/simulated_envs'
         save_path = 'useful_saves/expt_optimisation/simulated_envs/expt_3'
 
-    
-    # i.e. actual ppt sequences for online testing
-    # else:
 
     ## combine info to single dict and save with json
     expt_dict = {
@@ -526,187 +325,7 @@ def generate_ppt_sequence(p, n_cities, n_days, n_trials, expt_info, beta_params,
     return df_expt
 
 
-## rotate grids
-def rotate_grid_world(grid_data, rotation_direction="clockwise", grid_size=8):
-    """
-    Rotate all grid world data in a JSON file or gym env either clockwise or counter-clockwise.
-    
-    Args:
-        grid_data (dict or str): Either the parsed JSON data as a dict, or a file path to the JSON file, or the original env object
-        rotation_direction (str): Either "clockwise" or "counter_clockwise"
-        grid_size (int): Size of the grid (assumes square grid)
-    
-    Returns:
-        dict: Copy of the input data with rotated coordinates and cost surfaces,
-        or the original env object with rotated coordinates and cost surfaces.
-    """
 
-    # Load if a file path is provided
-    if isinstance(grid_data, str):
-        with open(grid_data, 'r') as f:
-            data = json.load(f)
-    else:
-        data = grid_data
-    
-    # Create a deep copy to avoid modifying the original
-    rotated_data = copy.deepcopy(data)
-    
-    # Function to rotate a single coordinate
-    def rotate_coord(coord):
-        x, y = coord
-        if rotation_direction == "clockwise":
-            # 90° clockwise: (x,y) -> (y, grid_size-1-x)
-            return [y, grid_size - 1 - x]
-        else:
-            # 90° counter-clockwise: (x,y) -> (grid_size-1-y, x)
-            return [grid_size - 1 - y, x]
-    
-    # Function to rotate a single cost grid
-    def rotate_cost_grid(grid):
-        n = len(grid)
-        rotated = [[0 for _ in range(n)] for _ in range(n)]
-        
-        for i in range(n):
-            for j in range(n):
-                if rotation_direction == "clockwise":
-                    # 90° clockwise: (i,j) -> (j, n-1-i)
-                    rotated[j][n - 1 - i] = grid[i][j]
-                else:
-                    # 90° counter-clockwise: (i,j) -> (n-1-j, i)
-                    rotated[n - 1 - j][i] = grid[i][j]
-                    
-        return rotated
-    
-    # Rotate trial information, depending on whether a json or env object is provided
-    if 'sequence' in rotated_data:
-        if 'trial_info' in rotated_data['sequence']:
-            for idx, trial in enumerate(rotated_data['sequence']['trial_info']):
-                # Rotate start and goal coordinates
-                if 'start_A' in trial:
-                    rotated_data['sequence']['trial_info'][idx]['start_A'] = rotate_coord(trial['start_A'])
-                if 'start_B' in trial:
-                    rotated_data['sequence']['trial_info'][idx]['start_B'] = rotate_coord(trial['start_B'])
-                if 'goal_A' in trial:
-                    rotated_data['sequence']['trial_info'][idx]['goal_A'] = rotate_coord(trial['goal_A'])
-                if 'goal_B' in trial:
-                    rotated_data['sequence']['trial_info'][idx]['goal_B'] = rotate_coord(trial['goal_B'])
-                
-                # Rotate path coordinates
-                if 'path_A' in trial:
-                    rotated_data['sequence']['trial_info'][idx]['path_A'] = [rotate_coord(coord) for coord in trial['path_A']]
-                if 'path_B' in trial:
-                    rotated_data['sequence']['trial_info'][idx]['path_B'] = [rotate_coord(coord) for coord in trial['path_B']]
-                
-                # Swap axis information
-                if 'dominant_axis_A' in trial:
-                    rotated_data['sequence']['trial_info'][idx]['dominant_axis_A'] = ('horizontal' 
-                                                                    if trial['dominant_axis_A'] == 'vertical' 
-                                                                    else 'vertical')
-                if 'dominant_axis_B' in trial:
-                    rotated_data['sequence']['trial_info'][idx]['dominant_axis_B'] = ('horizontal' 
-                                                                    if trial['dominant_axis_B'] == 'vertical' 
-                                                                    else 'vertical')
-                if 'better_axis' in trial:
-                    rotated_data['sequence']['trial_info'][idx]['better_axis'] = ('horizontal' 
-                                                                if trial['better_axis'] == 'vertical' 
-                                                                else 'vertical')
-                    
-                # reverse abstract sequences - e.g. if abstract_sequence_A is [5,0], it should now be [0,5]
-                if 'abstract_sequence_A' in trial:
-                    # rotated_data['sequence']['trial_info'][idx]['abstract_sequence_A'] = [coord[::-1] for coord in trial['abstract_sequence_A']]
-                    rotated_data['sequence']['trial_info'][idx]['abstract_sequence_A'] = trial['abstract_sequence_A'][::-1]
-                if 'abstract_sequence_B' in trial:
-                    # rotated_data['sequence']['trial_info'][idx]['abstract_sequence_B'] = [coord[::-1] for coord in trial['abstract_sequence_B']]
-                    rotated_data['sequence']['trial_info'][idx]['abstract_sequence_B'] = trial['abstract_sequence_B'][::-1]
-                
-                
-                # Swap context if it's 'row' or 'column'
-                if 'context' in trial:
-                    if trial['context'] == 'row':
-                        rotated_data['sequence']['trial_info'][idx]['context'] = 'column'
-                    elif trial['context'] == 'column':
-                        rotated_data['sequence']['trial_info'][idx]['context'] = 'row'
-        
-        # Rotate environment cost surfaces
-        if 'env_costs' in rotated_data['sequence']:
-            for key in rotated_data['sequence']['env_costs']:
-                if key.startswith('city_') and '_grid_' in key:
-                    rotated_data['sequence']['env_costs'][key] = rotate_cost_grid(data['sequence']['env_costs'][key])
-    
-    else:
-        
-        ##hacky init
-        n_cities = 8
-        n_days = 5
-        n_trials = 4
-
-        ## loop through grid envs
-        for key in rotated_data.keys():
-            for t in range(n_trials):
-            
-                ## rotate start and goal coordinates
-                start_A = rotated_data[key][0].starts[t][0]
-                start_B = rotated_data[key][0].starts[t][1]
-                goal_A = rotated_data[key][0].goals[t][0]
-                goal_B = rotated_data[key][0].goals[t][1]
-                rotated_data[key][0].starts[t][0] = np.array(rotate_coord(start_A))
-                rotated_data[key][0].starts[t][1] = np.array(rotate_coord(start_B))
-                rotated_data[key][0].goals[t][0] = np.array(rotate_coord(goal_A))
-                rotated_data[key][0].goals[t][1] = np.array(rotate_coord(goal_B))
-
-                ## rotate actions - i.e. remap 0,1,2,3 to 1,2,3,0. e.g. [0,0,0,1] becomes [3,0,0,0]
-                # rotate_action = lambda action: (action + 1) % 4 if rotation_direction == "clockwise" else (action - 1) % 4
-                rotate_action = lambda action: (action - 1) % 4 if rotation_direction == "clockwise" else (action + 1) % 4
-                rotated_data[key][0].path_actions[t][0] = [rotate_action(action) for action in rotated_data[key][0].path_actions[t][0]]
-                rotated_data[key][0].path_actions[t][1] = [rotate_action(action) for action in rotated_data[key][0].path_actions[t][1]]
-                
-                ## paths
-                path_A = rotated_data[key][0].path_states[t][0]
-                path_B = rotated_data[key][0].path_states[t][1]
-                rotated_data[key][0].path_states[t][0] = np.array([rotate_coord(coord) for coord in path_A])
-                rotated_data[key][0].path_states[t][1] = np.array([rotate_coord(coord) for coord in path_B])
-
-                ## axis info
-                rotated_data[key][0].dominant_axis_A[t] = ('horizontal'
-                                                            if rotated_data[key][0].dominant_axis_A[t] == 'vertical'
-                                                            else 'vertical')
-                rotated_data[key][0].dominant_axis_B[t] = ('horizontal'
-                                                            if rotated_data[key][0].dominant_axis_B[t] == 'vertical'
-                                                            else 'vertical')
-                
-                ## abstract sequences
-                rotated_data[key][0].sampled_abstract_sequences[t][0] = rotated_data[key][0].sampled_abstract_sequences[t][0][::-1]
-                rotated_data[key][0].sampled_abstract_sequences[t][1] = rotated_data[key][0].sampled_abstract_sequences[t][1][::-1]
-
-            ## context
-            if rotated_data[key][0] == 'row':
-                rotated_data[key][0] = 'column'
-            elif rotated_data[key][0] == 'column':
-                rotated_data[key][0] = 'row'
-
-            ## rotate entire grid
-            rotated_data[key][0].p_costs = np.array(rotate_cost_grid(rotated_data[key][0].p_costs))
-            for t in range(n_trials):
-                rotated_data[key][0].costss[t] = np.array(rotate_cost_grid(rotated_data[key][0].costss[t]))
-                
-    
-    return rotated_data
-
-def save_rotated_data(rotated_data, output_file):
-    """
-    Save rotated data to a JSON file or .pkl
-    
-    Args:
-        rotated_data (dict): The rotated data to save
-        output_file (str): Path to the output file
-    """
-    if ('sequence' in rotated_data) or ('trial_info' in rotated_data):
-        with open(output_file, 'w') as f:
-            json.dump(rotated_data, f, indent=2)
-        print(f"Rotated data saved to {output_file}")
-    else:
-        with open(output_file, 'wb') as f:
-            pickle.dump(rotated_data, f)
 
 def load_data(path, ppc = False):
     from agents import BAMCP, CE ## for later simulation
@@ -782,10 +401,6 @@ def load_data(path, ppc = False):
             except Exception as e:
                 print(f"Decoding error in file {file}: {e}")
                 continue
-
-        ## sanity check: print 0i30zpvykjyk5btzylrbcfjk
-        # if pid == '0i30zpvykjyk5btzylrbcfjk':
-        #     print('Sanity check for participant 0i30zpvykjyk5btzylrbcfjk')
 
         ## bonus?
         # bonus = [trial.get('bonusAchieved', 0) for trial in data if 'bonusAchieved' in trial]
@@ -1078,21 +693,6 @@ def load_data(path, ppc = False):
         all_expt_info_ids.append(id)
         df_all = pd.concat([df_all, df_tmp], ignore_index=True)
 
-        ## DEBUGGING:
-        # df_tmp['better_path'] = df_tmp.apply(
-        #     lambda row: 'a' if row['better_path'] == 'b' else 'b' if row['better_path'] == 'a' else np.nan,
-        #     axis=1
-        # )
-        # df_tmp['chose_path_with_more_cost'] = df_tmp.apply(
-        #     lambda row: True if (row['path_chosen'] == 'a' and row['path_A_actual_cost'] > row['path_B_actual_cost']) 
-        #                     or (row['path_chosen'] == 'b' and row['path_B_actual_cost'] > row['path_A_actual_cost'])
-        #                     else False if (row['path_chosen'] == 'a' and row['path_A_actual_cost'] < row['path_B_actual_cost']) 
-        #                     or (row['path_chosen'] == 'b' and row['path_B_actual_cost'] < row['path_A_actual_cost'])
-        #                     else np.nan,
-        #     axis=1
-        # )
-        # assert len(df_tmp.loc[(df_tmp['chose_path_with_more_cost'] == True) & (df_tmp['chose_better_path'] == 0)]) == 0, 'Data inconsistency for participant ' + pid
-
     # Cleaning
     df_all = df_all.replace('', np.nan)
     df_all = df_all.replace('nan', np.nan)
@@ -1320,10 +920,7 @@ def load_data(path, ppc = False):
             elif expt == 'expt_3':
                 path = base_path + '/env_objects/expt_3_env_objects_{}.pkl'.format(id)
             elif expt == 'expt_1':
-                if id[-1]=='d':
-                    path = base_path + '/rotated_env_objects/env_objects_{}.pkl'.format(id)
-                else:
-                    path = base_path + '/env_objects/env_objects_{}.pkl'.format(id)
+                path = base_path + '/env_objects/env_objects_{}.pkl'.format(id)
             with open(path, 'rb') as f:
                 envs = pickle.load(f)
         except FileNotFoundError:
@@ -1460,32 +1057,8 @@ def load_data(path, ppc = False):
     df_all.loc[(df_all['context'] == 'row') & (df_all['CE_chose_aligned'] == False), 'CE_chose_vertical'] = True
     df_all['CE_human_consistent'] = (df_all['CE_action'] == df_all['path_chosen']).astype(bool)
 
-    # diffs (A-B)
-    # df_all['past_overlaps_diff'] = df_all['path_A_past_overlaps'] - df_all['path_B_past_overlaps']
-    # df_all['actual_high_costs_diff'] = df_all['path_A_actual_high_costs'] - df_all['path_B_actual_high_costs']
-    # df_all['actual_low_costs_diff'] = df_all['path_A_actual_low_costs'] - df_all['path_B_actual_low_costs']
-    
-    
-    ## calculate the absolute net observed difference, including both costs and no costs
-    # df_all['net_actual_diff'] = np.abs((df_all['path_A_actual_high_costs'] - df_all['path_A_actual_low_costs']) - (df_all['path_B_actual_high_costs'] - df_all['path_B_actual_low_costs']))
-    
-    # or, diffs (vertical - horizontal)
-    # df_all.loc[(df_all['dominant_axis_A'] == 'vertical')
-    #            , 'past_overlaps_diff'] = df_all.loc[(df_all['dominant_axis_A'] == 'vertical'), 'path_A_past_overlaps'] - df_all.loc[(df_all['dominant_axis_A'] == 'vertical'), 'path_B_past_overlaps']
-    # df_all.loc[(df_all['dominant_axis_A'] == 'horizontal')
-    #              , 'past_overlaps_diff'] = df_all.loc[(df_all['dominant_axis_A'] == 'horizontal'), 'path_B_past_overlaps'] - df_all.loc[(df_all['dominant_axis_A'] == 'horizontal'), 'path_A_past_overlaps']
-    # df_all.loc[(df_all['dominant_axis_A'] == 'vertical')
-    #              , 'actual_high_costs_diff'] = df_all.loc[(df_all['dominant_axis_A'] == 'vertical'), 'path_A_actual_high_costs'] - df_all.loc[(df_all['dominant_axis_A'] == 'vertical'), 'path_B_actual_high_costs']
-    # df_all.loc[(df_all['dominant_axis_A'] == 'horizontal')
-    #                 , 'actual_high_costs_diff'] = df_all.loc[(df_all['dominant_axis_A'] == 'horizontal'), 'path_B_actual_high_costs'] - df_all.loc[(df_all['dominant_axis_A'] == 'horizontal'), 'path_A_actual_high_costs']
-    # df_all.loc[(df_all['dominant_axis_A'] == 'vertical')
-    #                 & (df_all['dominant_axis_A'] == 'vertical')
-    #                 , 'actual_low_costs_diff'] = df_all.loc[(df_all['dominant_axis_A'] == 'vertical'), 'path_A_actual_low_costs'] - df_all.loc[(df_all['dominant_axis_A'] == 'vertical'), 'path_B_actual_low_costs']
-    # df_all.loc[(df_all['dominant_axis_A'] == 'horizontal')
-    #                 & (df_all['dominant_axis_A'] == 'horizontal')
-    #                 , 'actual_low_costs_diff'] = df_all.loc[(df_all['dominant_axis_A'] == 'horizontal'), 'path_B_actual_low_costs'] - df_all.loc[(df_all['dominant_axis_A'] == 'horizontal'), 'path_A_actual_low_costs']
-    
-    ## or, diffs (orthogonal - aligned)
+
+    ## diffs (orthogonal - aligned)
     df_all.loc[(df_all['aligned_path'] == 'b')
                 , 'past_overlaps_diff'] = df_all.loc[(df_all['aligned_path'] == 'b'), 'path_A_past_overlaps'] - df_all.loc[(df_all['aligned_path'] == 'b'), 'path_B_past_overlaps']
     df_all.loc[(df_all['aligned_path'] == 'a')
@@ -1601,7 +1174,7 @@ def load_data(path, ppc = False):
     df_all['orthogonal_path_orthogonal_arm_actual_net_costs'] = df_all['orthogonal_path_orthogonal_arm_actual_high_costs'] - df_all['orthogonal_path_orthogonal_arm_actual_low_costs']
     df_all['aligned_arm_actual_net_costs_diff'] = df_all['orthogonal_path_aligned_arm_actual_net_costs'] - df_all['aligned_path_aligned_arm_actual_net_costs']
     df_all['orthogonal_arm_actual_net_costs_diff'] = df_all['orthogonal_path_orthogonal_arm_actual_net_costs'] - df_all['aligned_path_orthogonal_arm_actual_net_costs']
-    
+
 
     ## remove all non-choices?
     # df_all = df_all[df_all['path_chosen'].notna()]
@@ -1633,7 +1206,7 @@ def load_data(path, ppc = False):
     
     ### make observed_cost meaningful 
 
-    ## how many nocost squares did P choose?
+    ## how many no-cost squares did P choose?
     df_all['points'] = np.zeros_like(df_all['observed_cost']) + np.nan
     if expt == 'expt_2':
         df_all['points'] = N + df_all['observed_cost']
@@ -1658,9 +1231,7 @@ def load_data(path, ppc = False):
         )
 
 
-        
-
-    # last bit of cleaning of questionnaire data
+    ## last bit of cleaning of questionnaire data
     df_q = pd.DataFrame.from_dict(questionnaire)
     answers = ["extremely uncharacteristic of me", "somewhat uncharacteristic of me", "uncertain", "somewhat characteristic of me", "extremely characteristic of me"];
     for q in range(1, 18+1):
@@ -1683,25 +1254,6 @@ def load_data(path, ppc = False):
         return df_all, df_q, df_context_all, df_freetext
     elif expt =='expt_3':
         return df_all, df_q, df_freetext
-
-
-## check counterbalancing - does each unrotated id have a rotated counterpart?
-def check_counterbalance(df):
-    unrotated_ids = []
-    rotated_ids = []
-    # for id in sorted(df['expt_info_filename'].unique()):
-    for id in df['expt_info_filename'].unique():
-        if isinstance(id, float):
-            id = str(int(id))
-        if id[-7:] == 'rotated':
-            rotated_ids.append(id)
-        else:
-            unrotated_ids.append(id)
-        if id[-7:] != 'rotated':
-            if id+'_rotated' not in df['expt_info_filename'].unique():
-                print('No rotated counterpart for id:', id)
-    print('n unrotated ids:', len(unrotated_ids))
-    print('n rotated ids:', len(rotated_ids))
 
 
 ## Assigns performance groups based on Leave-One-Out Cross-Validation.
@@ -1750,11 +1302,10 @@ def loocv_split(df, iv='city'):
 
 
 
-
 ## get the difference between the distributions over total costs for the two paths, given raw samples
 def path_distr_diff(samples_A, samples_B, metric='OT', one_sided=None):
     
-    # --- 1. Calculate Metrics from Samples ---
+    ### calculate metrics from samples
     
     ## Wasserstein/Optimal Transport Distance
     if metric == 'OT': 
@@ -1820,12 +1371,6 @@ data_keys = [
     'choice_probs',
     'leaf_visits',
     'CE_Q_values',
-
-    ## GP-specific
-    # 'true_k',
-    # 'RPE',
-    # 'posterior_mean',
-    # 'theta_MLE',
 ]
 
 ## misc grid keys
