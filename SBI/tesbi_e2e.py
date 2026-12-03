@@ -206,18 +206,18 @@ FEATURES = [
     "chose_orthogonal",
     "trial",
 
-    # "gen_net_costs_diff",
-    # "actual_net_costs_diff",
+    # "gen_net_successes_diff",
+    # "actual_net_successes_diff",
 
-    # 'aligned_path_actual_net_costs',
-    # 'orthogonal_path_actual_net_costs',
-    # 'aligned_path_gen_net_costs',
-    # 'orthogonal_path_gen_net_costs',
+    # 'aligned_path_actual_net_successes',
+    # 'orthogonal_path_actual_net_successes',
+    # 'aligned_path_gen_net_successes',
+    # 'orthogonal_path_gen_net_successes',
 
-    # 'aligned_path_aligned_arm_actual_net_costs',
-    # 'orthogonal_path_aligned_arm_actual_net_costs',
-    # 'aligned_path_aligned_arm_gen_net_costs',
-    # 'orthogonal_path_aligned_arm_gen_net_costs',
+    # 'aligned_path_aligned_arm_actual_net_successes',
+    # 'orthogonal_path_aligned_arm_actual_net_successes',
+    # 'aligned_path_aligned_arm_gen_net_successes',
+    # 'orthogonal_path_aligned_arm_gen_net_successes',
 
     'aligned_path_aligned_arm_len',
     'orthogonal_path_aligned_arm_len',
