@@ -77,21 +77,6 @@ def plot_obs(obs, ax, text=False):
         else:
             ax.scatter(y+0.5, x+0.5, color='red', marker='x', s=100)
 
-## plot kernel
-def plot_kernel(K, ax, title=None):
-    sns.heatmap(K, ax=ax, cbar=False, square=True, cmap='viridis')
-    ax.set_title(title)
-    return ax
-
-## plot RPE
-def plot_RPE(RPE, ax, title=None, cbar = False):
-    sns.heatmap(RPE, ax=ax, cbar=cbar, square=True, cmap='coolwarm_r', vmin=-1, vmax=1, cbar_kws={'ticks': [-1, 0, 1], 'label': 'RPE', 'shrink': 0.7})
-    # if cbar:
-    #     ax.collections[0].colorbar.set_label('RPE')
-    ax.set_xticks([])
-    ax.set_yticks([])
-    ax.set_title(title)
-    return ax
 
 ## plot path between two points
 def plot_traj(trajs, ax, expt='AFC',title=None, path_colours = ['blue',
@@ -157,17 +142,6 @@ def plot_traj(trajs, ax, expt='AFC',title=None, path_colours = ['blue',
     
     # ax.legend(['Start', 'Goal','Direct', 'Optimal'], loc='upper right')
     ## legend for start and goal, and the two paths
-
-## plot kernel weights
-def plot_k_weights(k_weights, ax, title=None):
-
-    sns.barplot(x=np.arange(len(k_weights)), y=k_weights, ax=ax)
-    ax.set_title('Kernel weights')
-    x_labels = ['Mountain', 'N-S Valleys', 'E-W Valleys', 'Periodic Valleys']
-    ax.set_xticks(np.arange(len(k_weights)))
-    ax.set_xticklabels(x_labels, rotation=45)
-    ax.set_ylim(0,1)
-    ax.set_aspect(aspect=1.4)
 
 
 ## function for calculating the best action in each state, ignoring nans
