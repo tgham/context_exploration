@@ -20,8 +20,8 @@ class GridSampler:
         self.alpha_col = env.alpha_col
         self.beta_col = env.beta_col
         self.N = env.N
-        self.low_cost = env.low_cost
-        self.high_cost = env.high_cost
+        self.success_val = env.success_val
+        self.failure_val = env.failure_val
         self.set_obs(env.obs)
         self.env = env
 
@@ -31,10 +31,10 @@ class GridSampler:
 
         ## nothing observed yet - set up empty structures
         if len(self.obs) == 0:
-            self.low_counts_rows = np.zeros(self.N, dtype=int)
-            self.low_counts_cols = np.zeros(self.N, dtype=int)
-            self.high_counts_rows = np.zeros(self.N, dtype=int)
-            self.high_counts_cols = np.zeros(self.N, dtype=int)
+            self.success_counts_rows = np.zeros(self.N, dtype=int)
+            self.success_counts_cols = np.zeros(self.N, dtype=int)
+            self.failure_counts_rows = np.zeros(self.N, dtype=int)
+            self.failure_counts_cols = np.zeros(self.N, dtype=int)
         
         else:
             ## hacky fix: should be no duplicates in obs!
@@ -44,12 +44,12 @@ class GridSampler:
             ## precompute row and column counts directly from obs
             obs_rows = self.obs[:, 0].astype(int)
             obs_cols = self.obs[:, 1].astype(int)
-            obs_costs = self.obs[:, 2]
+            obs_outcomes = self.obs[:, 2]
 
-            self.low_counts_rows = np.bincount(obs_rows[obs_costs == self.low_cost], minlength=self.N).astype(int)
-            self.high_counts_rows = np.bincount(obs_rows[obs_costs == self.high_cost], minlength=self.N).astype(int)
-            self.low_counts_cols = np.bincount(obs_cols[obs_costs == self.low_cost], minlength=self.N).astype(int)
-            self.high_counts_cols = np.bincount(obs_cols[obs_costs == self.high_cost], minlength=self.N).astype(int)
+            self.success_counts_rows = np.bincount(obs_rows[obs_outcomes == self.success_val], minlength=self.N).astype(int)
+            self.failure_counts_rows = np.bincount(obs_rows[obs_outcomes == self.failure_val], minlength=self.N).astype(int)
+            self.success_counts_cols = np.bincount(obs_cols[obs_outcomes == self.success_val], minlength=self.N).astype(int)
+            self.failure_counts_cols = np.bincount(obs_cols[obs_outcomes == self.failure_val], minlength=self.N).astype(int)
 
     
     ## sampling row and column probabilities from posterior
@@ -59,17 +59,17 @@ class GridSampler:
         
         if col_context:
             for j in range(self.N):
-                low_counts_col = self.low_counts_cols[j]
-                high_counts_col = self.high_counts_cols[j]
-                alpha = self.alpha_col + low_counts_col
-                beta = self.beta_col + high_counts_col
+                success_counts_col = self.success_counts_cols[j]
+                failure_counts_col = self.failure_counts_cols[j]
+                alpha = self.alpha_col + success_counts_col
+                beta = self.beta_col + failure_counts_col
                 self.col_probs[:,j] = propose(alpha, beta, size=n_samples)
         else:
             for i in range(self.N):
-                low_counts_row = self.low_counts_rows[i]
-                high_counts_row = self.high_counts_rows[i]
-                alpha = self.alpha_row + low_counts_row
-                beta = self.beta_row + high_counts_row
+                success_counts_row = self.success_counts_rows[i]
+                failure_counts_row = self.failure_counts_rows[i]
+                alpha = self.alpha_row + success_counts_row
+                beta = self.beta_row + failure_counts_row
                 self.row_probs[:,i] = propose(alpha, beta, size=n_samples)
 
         return self.row_probs, self.col_probs
@@ -82,17 +82,17 @@ class GridSampler:
         ## parameters are fixed at the mean of the beta distribution, whose parameters are determined by the counts
         if col_context:
             for j in range(self.N):
-                low_counts_col = self.low_counts_cols[j]
-                high_counts_col = self.high_counts_cols[j]
-                alpha = self.alpha_col + low_counts_col
-                beta = self.beta_col + high_counts_col
+                success_counts_col = self.success_counts_cols[j]
+                failure_counts_col = self.failure_counts_cols[j]
+                alpha = self.alpha_col + success_counts_col
+                beta = self.beta_col + failure_counts_col
                 self.col_probs[j] = alpha / (alpha + beta)
         else:
             for i in range(self.N):
-                low_counts_row = self.low_counts_rows[i]
-                high_counts_row = self.high_counts_rows[i]
-                alpha = self.alpha_row + low_counts_row
-                beta = self.beta_row + high_counts_row
+                success_counts_row = self.success_counts_rows[i]
+                failure_counts_row = self.failure_counts_rows[i]
+                alpha = self.alpha_row + success_counts_row
+                beta = self.beta_row + failure_counts_row
                 self.row_probs[i] = alpha / (alpha + beta)
         return self.row_probs, self.col_probs
     
@@ -107,9 +107,9 @@ class GridSampler:
         # Compute log-likelihood for columns
         log_col_likelihoods = []
         for j in range(self.N):
-            low_counts_col = self.low_counts_cols[j]
-            high_counts_col = self.high_counts_cols[j]
-            log_lik_j = np.log(beta(self.alpha_col + low_counts_col, self.beta_col + high_counts_col)) - np.log(beta(self.alpha_col, self.beta_col))
+            success_counts_col = self.success_counts_cols[j]
+            failure_counts_col = self.failure_counts_cols[j]
+            log_lik_j = np.log(beta(self.alpha_col + success_counts_col, self.beta_col + failure_counts_col)) - np.log(beta(self.alpha_col, self.beta_col))
             log_col_likelihoods.append(log_lik_j)
         log_col_likelihood = np.sum(log_col_likelihoods)
 
@@ -117,9 +117,9 @@ class GridSampler:
         # Compute log-likelihood for rows
         log_row_likelihoods = []
         for i in range(self.N):
-            low_counts_row = self.low_counts_rows[i]
-            high_counts_row = self.high_counts_rows[i]
-            log_lik_i = np.log(beta(self.alpha_row + low_counts_row, self.beta_row + high_counts_row)) - np.log(beta(self.alpha_row, self.beta_row))
+            success_counts_row = self.success_counts_rows[i]
+            failure_counts_row = self.failure_counts_rows[i]
+            log_lik_i = np.log(beta(self.alpha_row + success_counts_row, self.beta_row + failure_counts_row)) - np.log(beta(self.alpha_row, self.beta_row))
             log_row_likelihoods.append(log_lik_i)
         log_row_likelihood = np.sum(log_row_likelihoods)
         
@@ -172,12 +172,12 @@ class GridSampler:
         for i, j, c in self.obs:
             i = int(i)
             j = int(j)
-            prob = 1 if c == self.low_cost else 0
+            prob = 1 if c == self.success_val else 0
             sample_probs[:, i, j] = prob
         
-        ## fill in with binary values, i.e. p = p(low cost)
+        ## fill in with binary values, i.e. p = p(success)
         sample_grids = np.where(
-            np.random.rand(*sample_probs.shape) < sample_probs, self.low_cost, self.high_cost
+            np.random.rand(*sample_probs.shape) < sample_probs, self.success_val, self.failure_val
         )
 
         ## clone the environment for each sample grid
@@ -202,17 +202,17 @@ class GridSampler:
         for i, j, c in self.obs:
             i = int(i)
             j = int(j)
-            prob = 1 if c == self.low_cost else 0
+            prob = 1 if c == self.success_val else 0
             posterior_mean_grid[i, j] = prob
 
         posterior_mean_mdp = self.env.sim_clone(posterior_mean_grid)
 
         return posterior_mean_mdp
 
-    ## map p(success) (i.e. p(low cost)) to the expected cell value in task units
-    ##   rewards (low=1, high=0): p;  costs (low=0, high=-1): p-1;  both (low=1, high=-1): 2p-1
+    ## map p(success) to the expected cell value in task units
+    ##   rewards (success=1, failure=0): p;  costs (success=0, failure=-1): p-1;  both (success=1, failure=-1): 2p-1
     def _expected_value(self, p):
-        return p * self.low_cost + (1 - p) * self.high_cost
+        return p * self.success_val + (1 - p) * self.failure_val
 
     def posterior_mean_val(self):
 
@@ -221,17 +221,17 @@ class GridSampler:
 
         ## get the expected value of each path under the posterior mean (weighted by arm_weight)
         t = self.env.trial
-        path_costs = []
+        path_values = []
         for path_id in range(self.env.n_afc):
             path = posterior_mean_mdp.path_states[t][path_id]
             path_weight_idx = posterior_mean_mdp.path_weights[t][path_id]
             try:
-                weighted_costs = [self._expected_value(float(posterior_mean_mdp.costs[x, y])) * posterior_mean_mdp.sim_weight_map[path_weight_idx[k]] for k, (x, y) in enumerate(path)]
+                weighted_values = [self._expected_value(float(posterior_mean_mdp.outcomes[x, y])) * posterior_mean_mdp.sim_weight_map[path_weight_idx[k]] for k, (x, y) in enumerate(path)]
             except:
-                weighted_costs = [self._expected_value(float(posterior_mean_mdp.costss[t][x, y])) * posterior_mean_mdp.sim_weight_map[path_weight_idx[k]] for k, (x, y) in enumerate(path)]
-            path_costs.append(sum(weighted_costs))
+                weighted_values = [self._expected_value(float(posterior_mean_mdp.outcomes_by_trial[t][x, y])) * posterior_mean_mdp.sim_weight_map[path_weight_idx[k]] for k, (x, y) in enumerate(path)]
+            path_values.append(sum(weighted_values))
 
-        posterior_mean_Q = np.array(path_costs)
+        posterior_mean_Q = np.array(path_values)
         return posterior_mean_Q
 
     
@@ -247,7 +247,7 @@ class GridSampler:
         for path_id in range(self.env.n_afc):
             path = np.array(posterior_mean_mdp.path_states[t][path_id], dtype=int)
             path_weight_idx = posterior_mean_mdp.path_weights[t][path_id]
-            state_vals = self._expected_value(posterior_mean_mdp.costs[path[:, 0], path[:, 1]].astype(float))
+            state_vals = self._expected_value(posterior_mean_mdp.outcomes[path[:, 0], path[:, 1]].astype(float))
             arm_vals[path_id] = np.bincount(path_weight_idx, weights=state_vals, minlength=2)
 
         return arm_vals

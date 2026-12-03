@@ -96,7 +96,7 @@ def plot_traj(trajs, ax, expt='AFC',title=None, path_colours = ['blue',
         colours = path_colours[:n_afc]
         # colours = ['white','white']
     path_letters = ['A','B']
-    costs = ['L','H']
+    outcome_labels = ['S','F']  ## L = success (low cost), H = failure (high cost)
 
     # if len(trajs[0]) ==2:
     #     trajs = [trajs]    
@@ -128,10 +128,10 @@ def plot_traj(trajs, ax, expt='AFC',title=None, path_colours = ['blue',
             ## plot path(s)
             for t in traj:
 
-                ## label the costs
+                ## label the outcomes
                 if len(t) == 3:
-                    # ax.text(t[1] + 0.5, t[0] + 0.5, costs[round(t[2], 2)==-0.9], ha='center', va='center', color='darkred', weight='bold')
-                    ax.text(t[1] + 0.5, t[0] + 0.5, costs[round(t[2], 2)==-1], ha='center', va='center', color='darkred', weight='bold')
+                    # ax.text(t[1] + 0.5, t[0] + 0.5, outcome_labels[round(t[2], 2)==-0.9], ha='center', va='center', color='darkred', weight='bold')
+                    ax.text(t[1] + 0.5, t[0] + 0.5, outcome_labels[round(t[2], 2)==-1], ha='center', va='center', color='darkred', weight='bold')
                 else:
                     # Check for overlap and adjust position if necessary
                     offset = 0.1 * (ti % 2 * 2 - 1)  # Alternate offset left and right

@@ -38,8 +38,8 @@ class MonteCarloTreeSearch():
         self.Q_tracker = [] ## root action values after each simulation
         self.first_node_updates = [] ## the updates applied to the root's action leaves
         self.first_node_updates_by_depth = {d: [] for d in range(n_depths)} ## root updates, conditional on the depth of the simulated path
-        self.tree_cost_tracker = {d: [] for d in range(n_depths)} ## the reward of each step in the tree, indexed by depth
-        self.conditional_tree_cost_tracker = {a: {d: [] for d in range(n_depths)} for a in range(self.n_afc)} ## [action][depth]: reward of that action at that depth, in the column of the first (root) action
+        self.tree_reward_tracker = {d: [] for d in range(n_depths)} ## the reward of each step in the tree, indexed by depth
+        self.conditional_tree_reward_tracker = {a: {d: [] for d in range(n_depths)} for a in range(self.n_afc)} ## [action][depth]: reward of that action at that depth, in the column of the first (root) action
 
     ### abstract methods
 
@@ -236,13 +236,13 @@ class MonteCarloTreeSearch():
                 ## save rewards of each step in the tree - i.e. the reward of making each move in the tree
                 to_append = [np.nan] * self.n_afc
                 to_append[action] = self.tree_rewards[depth]
-                self.tree_cost_tracker[depth].append(to_append)
+                self.tree_reward_tracker[depth].append(to_append)
 
                 ## updates, conditional on first action
                 first_action = self.tree_actions[0]
                 to_append = [np.nan] * self.n_afc
                 to_append[first_action] = self.tree_rewards[depth]
-                self.conditional_tree_cost_tracker[action][depth].append(to_append)
+                self.conditional_tree_reward_tracker[action][depth].append(to_append)
 
 
 
@@ -306,11 +306,11 @@ class MonteCarloTreeSearch_AFC(MonteCarloTreeSearch):
     ## Since paths are fixed, the child's belief state is fully determined by the observations along that path
     def init_node_id(self, obs=None, parent_node_id=None):
 
-        ## root: obs is the full (x, y, cost) history; convert it to a hashable form
+        ## root: obs is the full (x, y, outcome) history; convert it to a hashable form
         if parent_node_id is None:
             return tuple(map(tuple, np.asarray(obs).tolist()))
 
-        ## child: obs is the tuple of costs along the chosen path
+        ## child: obs is the tuple of outcomes along the chosen path
         return tuple(obs)
     
     ## in AFC, there is no meaningful 'state' of the MDP, so belief state just contains the trial number
@@ -336,7 +336,7 @@ class MonteCarloTreeSearch_AFC(MonteCarloTreeSearch):
     def rollout_policy(self):
 
         ### greedy: take the path with the highest (weighted) reward under the sampled MDP; first max on ties
-        # path_rewards = self.env.weighted_path_costs(self.env.trial)
+        # path_rewards = self.env.weighted_path_values(self.env.trial)
         # ro_action = path_rewards.index(max(path_rewards))
         
         ### RANDOM: randomly choose between the paths
