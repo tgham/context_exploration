@@ -7,108 +7,11 @@ from functools import lru_cache
 from matplotlib import pyplot as plt
 from scipy.special import beta, logsumexp, digamma
 
-@njit
-def compute_log_likelihood(sampled_i, sampled_j, rel_obs, proposed_row_p, proposed_col_q, current_row_p, current_col_q, high_cost, low_cost):
-    log_likelihood = 0.0
-    for i, j, cost in rel_obs:
-
-        ## determine whether to use current or proposed p and q
-        # if (i == sampled_i) and (j != sampled_j): 
-        #     rel_p = proposed_row_p
-        #     rel_q = current_col_q
-        # elif (j == sampled_j) and (i != sampled_i):
-        #     rel_p = current_row_p
-        #     rel_q = proposed_col_q
-        # elif (i == sampled_i) and (j == sampled_j):
-        #     rel_p = proposed_row_p
-        #     rel_q = proposed_col_q
-
-        ## more efficient way to do this?
-        if i == sampled_i:
-            rel_p = proposed_row_p
-        else:
-            rel_p = current_row_p
-
-        if j == sampled_j:
-            rel_q = proposed_col_q
-        else:
-            rel_q = current_col_q
-
-        proposed_prob = rel_p * rel_q
-        current_prob = current_row_p * current_col_q
-
-        ## NB this is assuming prob = p(low cost)
-        if cost ==low_cost:
-            log_likelihood += log(proposed_prob)
-            log_likelihood -= log(current_prob)
-        else:
-        # elif cost == high_cost:
-            log_likelihood += log(1 - proposed_prob)
-            log_likelihood -= log(1 - current_prob)
-
-    return log_likelihood
-
-@njit
-def compute_log_likelihood_global(obs, row_probs, col_probs, high_cost, low_cost):
-    """Compute the total log-likelihood for all observations."""
-    log_likelihood = 0.0
-    for i, j, cost in obs:
-        prob = row_probs[int(i)] * col_probs[int(j)]
-        if cost == low_cost:
-            log_likelihood += np.log(prob)
-        # if cost == high_cost:
-        else:
-            log_likelihood += np.log(1 - prob)
-    return log_likelihood
-
 
 @njit
 def propose(alpha, beta, size=1):
     return np.random.beta(alpha, beta, size=size)
 
-# @njit
-# def beta(a,b):
-#     return gamma(a) * gamma(b) / gamma(a+b)
-
-# @njit
-@lru_cache(maxsize=None)
-def proposal_params(alpha_prior, beta_prior, other_alpha_prior, other_beta_prior, low_counts, high_counts):
-
-    ## calculate prior mean failure
-    prior_mean_failure = 1-(
-        other_beta_prior / (2*(other_alpha_prior + other_beta_prior))
-    )
-
-    ### Count occurrences of each cost
-
-    ## standard case (i.e. pq = p(high cost))
-    #... 
-
-    ## alternative case (i.e. pq = p(low cost))
-    m = low_counts
-    n = prior_mean_failure * high_counts
-
-    ## normalise counts to cap their magnitude
-    # cap = 10
-    # total_count = m + n
-    # if total_count > cap:
-    #     m = cap * m / total_count
-    #     n = cap * n / total_count
-
-    ## Update Beta parameters based on observed data
-    alpha_prop = alpha_prior + m
-    beta_prop = beta_prior + n
-
-    return alpha_prop, beta_prop, m, n
-
-
-@njit
-def random_idx(arr_len):
-    return np.random.randint(arr_len)
-
-@njit
-def acceptance_priors(ps, qs, m1,m2,n1,n2):
-    return np.sum(m1 * np.log(ps) + n1 * np.log(1 - ps) + m2 * np.log(qs) + n2 * np.log(1 - qs))
 
 class GridSampler:
     def __init__(self, env):
@@ -155,7 +58,6 @@ class GridSampler:
         self.row_probs = np.ones((n_samples, self.N))
         
         if col_context:
-            # self.row_probs = np.ones(self.N)
             for j in range(self.N):
                 low_counts_col = self.low_counts_cols[j]
                 high_counts_col = self.high_counts_cols[j]
@@ -163,7 +65,6 @@ class GridSampler:
                 beta = self.beta_col + high_counts_col
                 self.col_probs[:,j] = propose(alpha, beta, size=n_samples)
         else:
-            # self.col_probs = np.ones(self.N)
             for i in range(self.N):
                 low_counts_row = self.low_counts_rows[i]
                 high_counts_row = self.high_counts_rows[i]
@@ -178,7 +79,7 @@ class GridSampler:
         self.col_probs = np.ones(self.N) 
         self.row_probs = np.ones(self.N)
     
-        ## parameters are *fixed* at the mean of the beta distribution, whose parameters are determined by the counts
+        ## parameters are fixed at the mean of the beta distribution, whose parameters are determined by the counts
         if col_context:
             for j in range(self.N):
                 low_counts_col = self.low_counts_cols[j]
@@ -239,17 +140,8 @@ class GridSampler:
         return posterior_col
 
     
+    ## sample MDPs from the posterior
     def sample_mdps(self, n_samples):
-        """
-        Sample n_samples MDP parameterisations from the posterior.
-        
-        Args:
-            n_samples: Number of posterior samples to draw.
-            context_prior: Scalar probability that the context is column-world.
-        
-        Returns:
-            List of shallow-copied GridEnv objects.
-        """
         
         ## update context posterior and determine how many samples to draw under each context
         context_indicators = np.random.binomial(1, self.context_prior, size=n_samples).astype(bool)
@@ -295,17 +187,9 @@ class GridSampler:
 
 
 
+    ## compute the posterior mean MDP grid (no sampling)
     def mean_mdp(self):
-        """
-        Compute the posterior mean MDP grid (no sampling).
-        
-        Args:
-            context_prior: Scalar probability that the context is column-world.
-        
-        Returns:
-            posterior_mean_mdp: Array of shape (N, N) — expected p(low cost) grid.
-            extra: Dict of any additional sampler-specific outputs.
-        """
+
         posterior_ps_col, posterior_qs_col = self.mean_probs(col_context=True)
         posterior_ps_row, posterior_qs_row = self.mean_probs(col_context=False)
 
@@ -350,13 +234,9 @@ class GridSampler:
         posterior_mean_Q = np.array(path_costs)
         return posterior_mean_Q
 
+    
+    ## sum posterior mean values on the aligned and orthogonal arms of each path
     def posterior_mean_arm_vals(self):
-        """
-        Sum of posterior mean values on the aligned and orthogonal arms of each path (unweighted by arm_weight).
-
-        Returns:
-            arm_vals: Array of shape (n_afc, 2) — [:, 0] = aligned arm, [:, 1] = orthogonal arm.
-        """
 
         ## get posterior mean grid
         posterior_mean_mdp = self.mean_mdp()
@@ -436,46 +316,3 @@ class BanditSampler:
         posterior_mean_Q = np.array([mean_ps[a] * r_dist[a] for a in range(self.env.n_afc)])
 
         return posterior_mean_Q
-    
-### multi-nomial sampler
-class EmpSampler:
-    def __init__(self, env):
-        self.alpha = env.alpha
-        self.n_afc = env.n_afc
-        self.k = env.n_outcomes
-        self.env = env
-        self.set_obs(env.obs)
-
-    ## update counts from obs history
-    def set_obs(self, obs):
-        self.obs = obs
-        self.obs_matrix = np.zeros((self.k, self.n_afc), dtype=int)
-        
-        ## counts for each arm-outcome combination
-        if len(self.obs) > 0:
-            for a in range(self.n_afc):
-                for o in range(self.k):
-                    self.obs_matrix[o, a] = np.sum((self.obs[:, 0] == a) & (self.obs[:, 1] == o))
-
-    ## sample mdps
-    def sample_mdps(self, n_samples, context_prior=None):
-
-        ## sample posterior probabilities
-        sampled_ps = np.zeros((n_samples, self.n_afc, self.k))
-        for a in range(self.n_afc):
-            alpha_vector = self.alpha + self.obs_matrix[:, a]
-            sampled_ps[:, a, :] = np.random.dirichlet(alpha_vector, size=n_samples)
-
-        ## clone environment for each sample
-        sample_mdps = [self.env.sim_clone(sampled_ps[s]) for s in range(n_samples)]
-
-        return sample_mdps
-    
-    ## means
-    def mean_probs(self):
-        mean_ps = np.zeros((self.n_afc, self.k))
-        for a in range(self.n_afc):
-            alpha_vector = self.alpha + self.obs_matrix[:, a]
-            mean_ps[a, :] = alpha_vector / np.sum(alpha_vector)
-
-        return mean_ps
