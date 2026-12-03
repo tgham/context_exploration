@@ -11,22 +11,12 @@ import argparse
 # ==========================================
 # 1. CONFIGURATION & PATHS
 # ==========================================
-
-
-# Parameters Config
-# Order matters: with grid_shape(), the weights land together on the bottom row
-# (4 params -> 2x2, 5 params with free temp -> 2x3).
 PARAMS = [
     'lapse',
     'horizon',
     'temp',
     'aligned_weight','orthogonal_weight',
 ]
-
-# Discrete (categorical) params. These are recovered as a modal category rather
-# than a continuous point estimate, so they get a confusion-matrix panel (true
-# vs recovered mode) instead of a scatter + r/RMSE. Mirrors DISCRETE_PARAMS in
-# SBI/hpc/tesbi.py.
 DISCRETE_PARAMS = {'horizon'}
 
 # LaTeX formatted names
@@ -39,8 +29,8 @@ PARAM_DISPLAY_NAMES = {
 }
 
 # Plot Settings
-PANEL_SIZE = 2.6 # inches per (square) panel; grid shape set by grid_shape()
-MAX_POINTS = 2000 # Downsample for plotting speed if N is huge
+PANEL_SIZE = 2.6 
+MAX_POINTS = 2000
 
 # ==========================================
 # 2. PLOS STYLING SETUP
@@ -69,8 +59,6 @@ STYLE = {
 # ==========================================
 
 def grid_shape(n):
-    """Near-square grid for n panels: 1-3 -> one row; otherwise ceil(sqrt(n))
-    columns (4 -> 2x2, 5-6 -> 2x3, 7-9 -> 3x3)."""
     if n <= 3:
         return 1, max(n, 1)
     ncols = int(np.ceil(np.sqrt(n)))
@@ -78,8 +66,6 @@ def grid_shape(n):
 
 
 def available_params(df, params):
-    """Params with recovery columns in the CSV. Fixed (non-inferred) params have
-    no gt_/mu_ columns, so they drop out here rather than leaving blank panels."""
     keep = []
     for p in params:
         rec_col = f"mode_{p}" if (p in DISCRETE_PARAMS and f"mode_{p}" in df.columns) else f"mu_{p}"
@@ -91,7 +77,6 @@ def available_params(df, params):
 
 
 def load_data(csv_path):
-    """Loads the recovery details CSV."""
     print(f"Loading recovery data from: {csv_path}")
     if not csv_path.exists():
         raise FileNotFoundError(
@@ -115,9 +100,6 @@ def get_stats(x, y):
     return r, rmse
 
 def plot_discrete_recovery(ax, df, param):
-    """Confusion-matrix panel for a categorical param: true category (rows) vs
-    recovered modal category (cols), shaded by per-true-row recovery rate and
-    annotated with rate and raw count. Title carries overall modal accuracy."""
     col_true, col_mode = f"gt_{param}", f"mode_{param}"
     if col_true not in df.columns or col_mode not in df.columns:
         print(f"Warning: Missing discrete columns for {param}. Skipping.")
@@ -163,9 +145,6 @@ def plot_discrete_recovery(ax, df, param):
 
 
 def plot_recovery_grid(df, params, output_path):
-    """
-    Generates a publication-quality grid of True vs. Recovered parameters.
-    """
     params = available_params(df, params)
     n_rows, n_cols = grid_shape(len(params))
 
@@ -178,9 +157,7 @@ def plot_recovery_grid(df, params, output_path):
     for i, param in enumerate(params):
         ax = axes[i]
 
-        # Discrete params get a confusion matrix instead of a scatter. Fall back
-        # to the continuous scatter if mode_ columns are absent (e.g. an older
-        # recovery CSV produced before MNPE handling).
+        # Discrete params get a confusion matrix instead of a scatter
         if param in DISCRETE_PARAMS and f"mode_{param}" in df.columns:
             plot_discrete_recovery(ax, df, param)
             continue
@@ -222,17 +199,6 @@ def plot_recovery_grid(df, params, output_path):
         lims = [v_min - pad, v_max + pad]
         current_ticks = None
 
-        # --- Special Handling for Chi and Delta ---
-        if param in ['q_d', 'q_s']:
-            # Force range [0.48, 1.02] and explicit ticks including 0.5
-            lims = [0.48, 1.02]
-            current_ticks = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
-
-        # --- Special Handling for Chi' and Delta' ---
-        elif param in ['q_d_n', 'q_s_n']:
-            # Force range [-0.02, 1.02] for cleaner look
-            lims = [-0.02, 1.02]
-            current_ticks = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
 
         # Apply settings
         ax.set_xlim(lims)

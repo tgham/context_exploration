@@ -9,20 +9,12 @@ from matplotlib.lines import Line2D
 import traceback
 
 # --- Configuration ---
-
-# Order matters: with grid_shape(), the weights land together on the bottom row
-# (4 params -> 2x2, 5 params with free temp -> 2x3).
 PLOT_PARAMS = [
     'lapse',
     'horizon',
     'temp',
     'aligned_weight','orthogonal_weight',
 ]
-
-# Discrete (categorical) params. These summarise per participant as a modal
-# category, so the across-participant distribution is a bar chart of modes
-# rather than a density histogram of means. Mirrors DISCRETE_PARAMS in
-# SBI/hpc/tesbi.py.
 DISCRETE_PARAMS = {'horizon'}
 
 # LaTeX formatted names
@@ -43,11 +35,10 @@ COLOR_MODE = "#B7950B"   # Dark Ochre (Gold)
 
 BINS = 40
 
-# Params whose panels share an x-range (and bin edges), so they can be compared
-# directly by eye.
+# Params whose panels share an x-range (and bin edges)
 SHARED_XLIM_GROUPS = [('aligned_weight', 'orthogonal_weight')]
 
-# Per-panel size (inches); PLOS max width is ~7.5in.
+# Per-panel size (inches)
 PANEL_W, PANEL_H, MAX_FIG_W = 2.5, 2.0, 7.5
 
 # PLOS CB Style Settings
@@ -62,8 +53,6 @@ plt.rcParams['legend.fontsize'] = 8
 # --- Core Functions ---
 
 def grid_shape(n):
-    """Near-square grid for n panels: 1-3 -> one row; otherwise ceil(sqrt(n))
-    columns (4 -> 2x2, 5-6 -> 2x3, 7-9 -> 3x3)."""
     if n <= 3:
         return 1, max(n, 1)
     ncols = int(np.ceil(np.sqrt(n)))
@@ -71,9 +60,7 @@ def grid_shape(n):
 
 
 def drop_fixed_params(df, params):
-    """Remove continuous params that were fixed rather than inferred. A fixed
-    param is written to the posteriors CSV with the same value (std 0) for every
-    participant, so it has no across-participant distribution worth plotting."""
+    """Remove continuous params that were fixed rather than inferred"""
     keep = []
     for p in params:
         if p in df.columns and p not in DISCRETE_PARAMS and df[p].dropna().nunique() <= 1:
@@ -128,8 +115,7 @@ def load_and_merge_data(params_path, stats_path, params_to_keep):
 
     df_pivot = df_param.pivot_table(index='pid', columns=pivot_col, values='mean')
 
-    # Discrete params summarise as the modal category, not the (meaningless) mean.
-    # Overwrite their column with the stored `mode` value where available.
+    # Discrete params summarise as the modal category, not the mean.
     if 'mode' in df_param.columns:
         df_mode = df_param.pivot_table(index='pid', columns=pivot_col, values='mode')
         for p in DISCRETE_PARAMS:
@@ -146,13 +132,10 @@ def load_and_merge_data(params_path, stats_path, params_to_keep):
     
     # 3. Merge
     df_merged = pd.merge(df_stats, df_pivot, on=['pid'], how='inner')
-    # The stats CSV is trial-level; keep one row per participant so counts and
-    # per-group subsets reflect participants, not trials.
     df_merged = df_merged.drop_duplicates(subset='pid')
     
     # 4. Filter for Baseline
-    # df_baseline = df_merged[df_merged['year'] == 'baseline'].copy()
-    df_baseline = df_merged.copy() # --- Keep all years for distribution plotting ---
+    df_baseline = df_merged.copy()
     
     # 5. Drop NA only across parameters we actually want to plot
     avail_cols = [c for c in params_to_keep if c in df_baseline.columns]
@@ -163,9 +146,6 @@ def load_and_merge_data(params_path, stats_path, params_to_keep):
 
 
 def plot_discrete_distribution(ax, data, param, show_ylabel):
-    """Bar chart of the across-participant distribution of modal categories for a
-    discrete param: x = category, height = fraction of participants whose
-    posterior mode is that category. The most common category is highlighted."""
     cats = list(range(int(data.min()), int(data.max()) + 1))
     props = data.value_counts(normalize=True)
     heights = [float(props.get(c, 0.0)) for c in cats]
@@ -192,11 +172,8 @@ def plot_discrete_distribution(ax, data, param, show_ylabel):
 
 
 def plot_continuous_panel(ax, data, param, xranges, show_ylabel, legend_loc='best'):
-    """Density histogram of one continuous param with mean/median/mode lines."""
-    # --- Calculate Statistics ---
     mean_val = data.mean()
     median_val = data.median()
-    # Mode calculation (taking the first mode if multiple exist)
     mode_val = data.round(3).mode()
     mode_val = mode_val[0] if not mode_val.empty else median_val
 
@@ -209,7 +186,6 @@ def plot_continuous_panel(ax, data, param, xranges, show_ylabel, legend_loc='bes
     print("-" * 20)
 
     # --- Handle Bin Widths ---
-    # Lock bin_range to [0,1] for parameters starting with 'q_'
     if param.startswith('q_'):
         current_bin_range = (0, 1)
     elif param in xranges:
@@ -254,10 +230,6 @@ def plot_continuous_panel(ax, data, param, xranges, show_ylabel, legend_loc='bes
 
 
 def plot_parameter_distributions(df, params, output_path):
-    """
-    Generates a near-square grid of parameter distributions with mean, median,
-    and mode lines. Fixed (non-inferred) params are omitted.
-    """
     params = drop_fixed_params(df, params)
     nrows, ncols = grid_shape(len(params))
     xranges = shared_ranges(df, params)
@@ -305,9 +277,7 @@ def plot_parameter_distributions(df, params, output_path):
 def plot_distributions_by_horizon(df, params, output_path, horizon_col='horizon'):
     """
     One figure with a row per inferred horizon MAP value and a column per
-    continuous param; each row shows the param distributions over only the
-    participants with that horizon. Every column uses the same bin edges and
-    x-range across rows so the horizon groups can be compared by eye.
+    continuous param
     """
     if horizon_col not in df.columns:
         print(f"No '{horizon_col}' column; skipping per-horizon plot.")
