@@ -93,8 +93,8 @@ def extract_grid_info(agent, env_copy, city, day, t):
     agent.path_len[city, day, t] = len(env_copy.path_states[t][0])
 
 
-def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, fit=True, yoked=False, progress=False):
-    """Run an agent on the grid (AFC) task, looping over cities/days/trials."""
+## run an agent on the grid task
+def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, yoked=False, progress=False):
 
     ## init expt info
     try:
@@ -125,7 +125,7 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, fit
     agent.p_correct = np.zeros((n_cities, n_days, n_trials))
     agent.p_chose_orthogonal = np.zeros((n_cities, n_days, n_trials))
     agent.orthogonal_path_idx = np.zeros((n_cities, n_days, n_trials)) + np.nan
-    agent.chose_orthogonal = np.zeros((n_cities, n_days, n_trials)) + np.nan ## realised choice (the action actually taken)
+    agent.chose_orthogonal = np.zeros((n_cities, n_days, n_trials)) + np.nan
     agent.p_chose_more_future_rel_overlap = np.zeros((n_cities, n_days, n_trials))
     agent.Q_vals = np.zeros((n_cities, n_days, n_trials, agent.n_afc))
     agent.actions = np.zeros((n_cities, n_days, n_trials))
@@ -138,11 +138,7 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, fit
     agent.context_posteriors = np.zeros((n_cities, n_days, n_trials))
     agent.leaf_visits = np.zeros((n_cities, n_days, n_trials, agent.n_afc))
     agent.total_costs = np.zeros((n_cities, n_days, n_trials))
-    agent.path_quality = np.zeros((n_cities, n_days, n_trials))
     agent.true_context = []
-    if fit:
-        agent.n_total_trials = len(df_trials)
-        agent.trial_loss = np.zeros(agent.n_total_trials)
 
     ## for extracting some useful trial data...
     agent.path_future_overlaps = np.zeros((n_cities, n_days, n_trials, agent.n_afc))
@@ -221,11 +217,10 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, fit
     agent.future_rel_overlap_diff = np.zeros((n_cities, n_days, n_trials))
 
     ## define whether or not we're extracting expt info based on yoked
-    # if yoked:
-    #     extract_fn = extract_grid_info
-    # else:
-    #     extract_fn = lambda agent, env_copy, city, day, t: None
-    extract_fn = extract_grid_info
+    if yoked:
+        extract_fn = extract_grid_info
+    else:
+        extract_fn = lambda agent, env_copy, city, day, t: None # i.e. if not, then we can save time
     
 
     if progress:
@@ -234,7 +229,7 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, fit
     ## loop through cities
     for city in range(n_cities):
 
-        ## expts 1-2 - unknown context
+        ## expts 1-2 - unknown row vs column context
         start_of_day_context_prior = 0.5
 
         ## loop through days
@@ -248,12 +243,12 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, fit
                 if env.expt == '2AFC':
                     env.expt = 'AFC'
 
-                ## get context alignment of states
-                env.path_aligned_states, env.path_orthogonal_states, env.path_weights = env.get_alignment(env.path_states)
-
-                ## some envs are outdated and need to be given sim_weight_map
+                ## likewise, some envs are outdated and need to be given sim_weight_map
                 if not hasattr(env, 'sim_weight_map'):
                     env.set_sim_weights(agent.aligned_weight, agent.orthogonal_weight)
+
+                ## get context alignment of states
+                env.path_aligned_states, env.path_orthogonal_states, env.path_weights = env.get_alignment(env.path_states)
 
             env_copy = copy.deepcopy(env)
             assert not hasattr(env_copy, 'obs'), 'env_copy.obs should not exist before the first trial: {}'.format(len(env_copy.obs),', city:', city+1, 'day:', day+1)
@@ -267,7 +262,6 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, fit
             ## context prior resets
             agent.context_prior = start_of_day_context_prior
 
-
             ## FIX FOR OLD ENVS: rename some attributes (episode --> trial, etc.)
             if hasattr(env_copy, 'n_episodes'):
                 env_copy.n_trials = env_copy.n_episodes
@@ -276,7 +270,6 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, fit
             agent.mcts = None
             tree_reset = True
 
-
             ## loop through trials within day
             for t in range(n_trials):
 
@@ -284,9 +277,8 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, fit
                 env_copy.reset()
                 env_copy.set_sim(True)
 
-                ### extract useful behavioural measures (no-op if not yoked)
+                ### extract useful behavioural measures
                 extract_fn(agent, env_copy, city, day, t)
-
 
                 ## agent-specific path selection
                 Q_vals = agent.compute_Q(env_copy, tree_reset)
@@ -298,9 +290,6 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, fit
                     max_Q = np.nanmax(Q_vals)
                     action = np.argmax(Q_vals)
 
-                    ## hack: select the suboptimal first action on t1, i.e. the one with lower Q value
-                    # if t ==0:
-                    #     action = np.argmin(Q_vals)
                 else:
                     action = np.random.choice(len(Q_vals), p=action_probs)
 
@@ -309,7 +298,6 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, fit
                 agent.p_choice[city, day, t] = action_probs
                 correct_path = np.argmax(env_copy.path_actual_costs[t])
                 agent.p_correct[city, day, t] = agent.p_choice[city, day, t][correct_path]
-                # agent.objective[city, day, t] = env_copy.objective
                 if env_copy.objective == 'costs':
                     agent.objective[city, day, t] = -1
                 elif env_copy.objective == 'rewards':
@@ -509,9 +497,9 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, fit
                     agent.orthogonal_arm_CE_vals_diff[city,day,t] = np.nan
 
 
-                ### take ppt's action if a) we are fitting, or b) we are extracting behavioural measures by yoking to ppt's choices
+                ### take ppt's action if we are extracting behavioural measures by yoking to ppt's choices
                 missed=False
-                if (fit) or (yoked):
+                if yoked:
 
                     ## first check if the participant has made a choice
                     try:
@@ -527,7 +515,6 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, fit
                     else:
                         agent.p_choice[city, day, t] = np.nan
                         agent.p_correct[city, day, t] = np.nan
-                        # agent.objective[city, day, t] = env_copy.objective
                         if env_copy.objective == 'costs':
                             agent.objective[city, day, t] = -1
                         elif env_copy.objective == 'rewards':
@@ -544,10 +531,8 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, fit
                 ## only interact with the environment if participant made a choice
                 if not missed:
                     env_copy.set_sim(False)
-                    action_sequence = env_copy.path_actions[t][action]
                     _, cost, _, _, _ = env_copy.step(action)
                     agent.total_costs[city, day, t] = cost
-                    agent.path_quality[city, day, t] = agent.total_costs[city, day, t]/agent.path_len[city, day, t]
                     day_terminated = t == (n_trials-1)
                     if not np.isnan(agent.orthogonal_path_idx[city, day, t]):
                         agent.chose_orthogonal[city, day, t] = float(int(action) == int(agent.orthogonal_path_idx[city, day, t]))
@@ -557,7 +542,6 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, fit
                 else:
                     # env_copy._trial += 1
                     env_copy.increment_trial()
-                    # print('skipping city {}, day {}, trial {} because participant missed their choice'.format(city+1, day+1, t+1))
 
 
                 ## update MCTS tree
@@ -592,13 +576,9 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, fit
     if progress:
         pbar.close()
 
-    ## if we are fitting, calculate the loss
-    if fit:
-        agent.loss_func(df_trials)
-        return agent.loss
 
-    ## or, if we are running our own simulations, give the simulation output
-    elif (not fit) & (df_trials is None):
+    ## if we are running our own simulations, give the simulation output
+    if df_trials is None:
         sim_out = defaultdict(list)
         for c in range(n_cities):
             for d in range(n_days):
