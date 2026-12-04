@@ -36,6 +36,9 @@ USAGE EXAMPLES
 --- HPC FULL RUN ---
     python SBI/hpc/tesbi_e2e.py --stage all --n_sims 30000 --n_samples 10000
 
+--- INFER TEMP TOO (pass --free_temp to every stage; outputs go to *_freetemp) ---
+    python SBI/hpc/tesbi_e2e.py --stage all --n_sims 30000 --n_samples 10000 --free_temp
+
 --- ADD SIMS TO AN EXISTING DATASET (reuses the 30000, simulates 20000 more) ---
     python SBI/hpc/tesbi_e2e.py --stage all --n_sims 50000 --extend_from 30000 --n_samples 10000
 ================================================================================
@@ -107,7 +110,7 @@ print("-" * 60)
 
 # Parameter Ranges
 PARAM_RANGES = {
-    "temp": (0.01, 0.5),  # free param; when removed from PARAM_ORDER, fixed to FIXED_PARAMS["temp"]
+    "temp": (0.01, 0.5),  # prior used only with --free_temp; otherwise fixed to FIXED_PARAMS["temp"]
     "lapse": (0.0, 1.0),
     "aligned_weight": (0.0, 3.0),
     "orthogonal_weight":   (0.0, 3.0),
@@ -118,8 +121,8 @@ PARAM_RANGES = {
                 ),  # discrete: samples uniformly from {0, 1, 2, 3}
     }
 
+# --free_temp prepends temp param at startup, otherwise it stays fixed at FIXED_PARAMS["temp"].
 PARAM_ORDER = [
-                "temp",
                "lapse",
                 "aligned_weight",
                "orthogonal_weight",
@@ -177,21 +180,23 @@ FIXED_PARAMS = {
     "n_samples": 10000,
     "exploration_constant": 3,
     "discount_factor":   0.9,
-    "temp": 0.2, ## override for now
+    "temp": 0.2,  # used unless --free_temp
     }
 
-# Default fixed temp; a run at any other --temp gets a `_temp<temp>` dir suffix
-# (matching retemp.py's default output name).
-DEFAULT_TEMP = FIXED_PARAMS["temp"]
+# True when temp is inferred rather than fixed; set from --free_temp in main().
+TEMP_IS_FREE = False
 
-# True when temp is inferred (listed in PARAM_ORDER) rather than fixed.
-TEMP_IS_FREE = "temp" in PARAM_ORDER
 
-# A param in PARAM_ORDER is inferred, so it must not also be fixed: FIXED_PARAMS
-# is merged on top of the sampled params (untransform, worker_simulate, PPC) and
-# would silently overwrite the sampled value with the fixed one.
-for _k in PARAM_ORDER:
-    FIXED_PARAMS.pop(_k, None)
+def set_free_temp(free: bool) -> None:
+    """Make temp a free (inferred) param or keep it fixed. When free, temp is
+    prepended to PARAM_ORDER (continuous params must precede the discrete ones)
+    and dropped from FIXED_PARAMS: FIXED_PARAMS is merged on top of the sampled
+    params (untransform, PPC) and would otherwise overwrite the sampled value."""
+    global TEMP_IS_FREE
+    TEMP_IS_FREE = free
+    if free and "temp" not in PARAM_ORDER:
+        PARAM_ORDER.insert(0, "temp")
+        FIXED_PARAMS.pop("temp", None)
 
 # Experiment Structure (expt 3: 32 cities × 1 day × 4 trials = 128 binary choices)
 HYPERPARAMS = {
@@ -639,17 +644,14 @@ def _sample_env_ids(n: int, seed: int = 0) -> List[int]:
     return [int(_env_id_for_pid(id_mapping, pids[i % len(pids)])) for i in range(n)]
 
 
-def worker_simulate(i, omega, env_id, seed_offset=0, fixed_params=None):
+def worker_simulate(i, params, env_id, seed_offset=0):
     """
     Simulate one parameter set on the assigned env set.
     Returns (raw, fields): the per-trial raw matrix and its column names.
-    Called by joblib Parallel — must be a top-level function. `fixed_params` is
-    passed explicitly so CLI overrides (--temp, --n_samples) made in the parent
-    process reach the workers.
+    Called by joblib Parallel — must be a top-level function. `params` is the
+    full simulator dict, built in the parent with untransform(), so CLI settings
+    applied in main() (--free_temp, --n_samples) reach the workers.
     """
-    params = untransform(omega)
-    if fixed_params is not None:
-        params.update(fixed_params)
     envs = _load_env_objects_cached(int(env_id))
     return simulate_data(params, envs, seed=seed_offset + i)
 
@@ -663,8 +665,7 @@ def _parallel_simulate(omegas: torch.Tensor, seed_offset: int = 0) -> Tuple[List
     print(f"  Launching parallel simulation ({n} sims, {N_JOBS} workers, "
           f"{len(set(env_ids))} unique env_ids)...")
     tasks = [
-        delayed(worker_simulate)(int(i), omegas[i].clone(), int(env_ids[i]), int(seed_offset),
-                                 dict(FIXED_PARAMS))
+        delayed(worker_simulate)(int(i), untransform(omegas[i]), int(env_ids[i]), int(seed_offset))
         for i in range(n)
     ]
     results = Parallel(n_jobs=N_JOBS, verbose=1)(tasks)
@@ -836,13 +837,10 @@ def _extend_dataset(prior, n_existing: int, n_total: int, src_dir: Path) -> None
     print(f"  [Extend] Saved {n_total} sims -> {DATA_PATH}")
 
 
-def _run_dir_name(n_sims: int, n_samples: int, temp: float) -> str:
-    """Default run dir name; a free temp gets a `_freetemp` suffix, and a
-    non-default fixed temp gets a `_temp<temp>` suffix."""
+def _run_dir_name(n_sims: int, n_samples: int) -> str:
+    """Default run dir name; a free-temp run gets a `_freetemp` suffix."""
     name = f"{n_sims}_sims_{n_samples}_samples"
-    if TEMP_IS_FREE:
-        return f"{name}_freetemp"
-    return name if temp == DEFAULT_TEMP else f"{name}_temp{temp}"
+    return f"{name}_freetemp" if TEMP_IS_FREE else name
 
 
 def _maybe_extend(args, prior, force: bool) -> None:
@@ -850,7 +848,7 @@ def _maybe_extend(args, prior, force: bool) -> None:
     build it from the smaller run's dataset."""
     if args.extend_from is None or (DATA_PATH.exists() and not force):
         return
-    src_dir = ART_DIR / _run_dir_name(args.extend_from, args.n_samples, args.temp)
+    src_dir = ART_DIR / _run_dir_name(args.extend_from, args.n_samples)
     _extend_dataset(prior, args.extend_from, args.n_sims, src_dir)
 
 
@@ -1135,7 +1133,13 @@ def run_ppc(args):
         if pid not in id_mapping:
             print(f"   [skip] {pid}: not in id_mapping"); continue
         env_id = _env_id_for_pid(id_mapping, pid)
-        param_sets = _ppc_param_sets(pd.read_csv(samples_path), args.ppc_draws, rng)
+        samples = pd.read_csv(samples_path)
+        if "temp" in samples.columns and (samples["temp"].nunique() > 1) != TEMP_IS_FREE:
+            raise RuntimeError(
+                f"{samples_path} was inferred with{'out' if TEMP_IS_FREE else ''} a free temp; "
+                f"re-run PPC with{'out' if TEMP_IS_FREE else ''} --free_temp."
+            )
+        param_sets = _ppc_param_sets(samples, args.ppc_draws, rng)
         for d, params in enumerate(param_sets):
             tasks.append((pid, env_id, params, 4242 + i * len(param_sets) + d, d))
 
@@ -1176,6 +1180,9 @@ def main():
                              "reused; only the remaining --n_sims minus this are simulated. The merged dataset "
                              "goes in this run's dir; the source is left untouched.")
 
+    parser.add_argument("--free_temp", action="store_true",
+                        help="Infer temp (prior PARAM_RANGES['temp']) instead of fixing it at "
+                             "FIXED_PARAMS['temp']. Pass it to every stage of a free-temp run.")
     parser.add_argument("--n_samples", type=int, default=FIXED_PARAMS["n_samples"],
                         help="BAMCP MCTS rollouts per decision (samples per simulated model)")
     parser.add_argument("--run_dir", type=str, default=None,
@@ -1201,13 +1208,8 @@ def main():
     global RUN_DIR, DATA_PATH, COLUMNS_PATH, OMEGA_PATH
     global POSTF_PATH, RECOVERY_CSV, POST_SUMMARY_CSV
     FIXED_PARAMS["n_samples"] = args.n_samples
-    if TEMP_IS_FREE:
-        if args.temp != DEFAULT_TEMP:
-            parser.error("--temp fixes the temperature, but temp is a free parameter "
-                         "(it is in PARAM_ORDER); set its prior in PARAM_RANGES instead.")
-    else:
-        FIXED_PARAMS["temp"] = args.temp
-    RUN_DIR = ART_DIR / (args.run_dir or _run_dir_name(args.n_sims, args.n_samples, args.temp))
+    set_free_temp(args.free_temp)
+    RUN_DIR = ART_DIR / (args.run_dir or _run_dir_name(args.n_sims, args.n_samples))
     RUN_DIR.mkdir(parents=True, exist_ok=True)
     DATA_PATH = RUN_DIR / "sim_data.npy"
     COLUMNS_PATH = RUN_DIR / "sim_columns.json"
@@ -1229,6 +1231,7 @@ def main():
         "extend_from": args.extend_from,
         "n_samples": args.n_samples,
         "density": args.density,
+        "free_temp": TEMP_IS_FREE,
         "pipeline": "end_to_end",
     }
     with open(RUN_DIR / "run_config.json", "w") as f:
@@ -1262,6 +1265,12 @@ def main():
             )
         with open(POSTF_PATH, "rb") as f:
             posterior = pickle.load(f)
+        post_dim = posterior.prior.event_shape[0]
+        if post_dim != len(PARAM_ORDER):
+            raise RuntimeError(
+                f"Posterior at {POSTF_PATH} infers {post_dim} params but PARAM_ORDER has "
+                f"{len(PARAM_ORDER)} ({PARAM_ORDER}). Was it trained with a different --free_temp?"
+            )
 
     # 4. Recovery validation
     if args.stage in ["all", "recover"]:
