@@ -14,7 +14,7 @@ class MonteCarloTreeSearch():
         self.discount_factor = discount_factor
         self.exploration_constant = exploration_constant
         if horizon is None:
-            self.horizon = env.n_trials-1 #default to n_trials-1 (i.e. look to the end of the day, which is up to n_trials-1 from the root)
+            self.horizon = env.n_trials-1 #default to n_trials-1 (i.e. look to the end of the block, which is up to n_trials-1 from the root)
         else:
             self.horizon = horizon
         
@@ -26,10 +26,9 @@ class MonteCarloTreeSearch():
         node_id = self.init_node_id(self.env.obs, None)
 
         ## add state node to the tree
-        self.tree.add_state_node(state = env.current, node_id=node_id, reward=None, terminated=False, trial = self.root_trial, n_afc=self.n_afc, parent=None, 
-                                 )
+        self.tree.add_state_node(state = env.current, node_id=node_id, reward=None, terminated=False, trial = self.root_trial, n_afc=self.n_afc, parent=None, )
 
-        ## debugging trackers (only filled when self.debug is True)
+        ## debugging trackers
         self.reset_trackers()
 
 
@@ -39,17 +38,12 @@ class MonteCarloTreeSearch():
         self.Q_tracker = [] ## root action values after each simulation
         self.first_node_updates = [] ## the updates applied to the root's action leaves
         self.first_node_updates_by_depth = {d: [] for d in range(n_depths)} ## root updates, conditional on the depth of the simulated path
-        self.tree_cost_tracker = {d: [] for d in range(n_depths)} ## the reward of each step in the tree, indexed by depth
-        self.conditional_tree_cost_tracker = {a: {d: [] for d in range(n_depths)} for a in range(self.n_afc)} ## [action][depth]: reward of that action at that depth, in the column of the first (root) action
+        self.tree_reward_tracker = {d: [] for d in range(n_depths)} ## the reward of each step in the tree, indexed by depth
+        self.conditional_tree_reward_tracker = {a: {d: [] for d in range(n_depths)} for a in range(self.n_afc)} ## [action][depth]: reward of that action at that depth, in the column of the first (root) action
 
     ### abstract methods
 
     ## create node id, which represents the agent's state of knowledge
-    ##   - root (parent_node_id=None): obs is the env's full observation history
-    ##   - otherwise: obs is what env.step() returned, and parent_node_id is the id of the parent state node
-    ## Contract: a node_id is a dict key and must distinguish sibling state nodes under the same action leaf.
-    ## It can be a full (global) belief state, e.g. the bandit's success/failure counts, or any smaller
-    ## (local) key that is unique among siblings, e.g. the AFC path outcome.
     @abstractmethod
     def init_node_id(self, obs=None, parent_node_id=None):
         pass
@@ -95,8 +89,8 @@ class MonteCarloTreeSearch():
         node_trial = node.trial
 
         ## create a record of the nodes/leaves visited in the tree
-        self.tree_rewards = [] ## i.e. the reward associated with each traversal of the tree *under the tree policy*. Hence, this does not include the reward of the current state, which is the starting point of the tree policy, nor does it include the reward of expansion.
-        self.tree_actions = [] ## i.e. the states and actions visited in the tree. This *does* include the root, because it is from the root that we move to the next leaf (and then next node). 
+        self.tree_rewards = [] ## i.e. the reward associated with each traversal of the tree under the tree policy
+        self.tree_actions = [] ## i.e. the states and actions visited in the tree
         self.node_id_path = []
         
         ## loop until you reach a leaf node or terminal state
@@ -129,7 +123,7 @@ class MonteCarloTreeSearch():
                 step_obs, reward, terminated, truncated, _ = self.env.step(action_leaf.action)
                 self.tree_rewards.append(reward)
 
-                ## continue down the tree if not terminated (NB: WE MAY ACTUALLY WANT TO STILL CREATE THE NODE FOR THE TERMINAL STATE)
+                ## continue down the tree if not terminated (NB: WE MAY ACTUALLY WANT TO STILL CREATE THE NODE FOR THE TERMINAL STATE..?)
                 if not terminated and not truncated:
 
                     ## get the next node id, i.e. the informational state after taking this path
@@ -143,8 +137,7 @@ class MonteCarloTreeSearch():
                     else:
 
                         ## create new node
-                        node = self.tree.add_state_node(state = self.env.current, node_id=next_node_id, reward = reward, terminated=terminated, trial = node_trial, n_afc=self.n_afc, parent=action_leaf,
-                                                        )
+                        node = self.tree.add_state_node(state = self.env.current, node_id=next_node_id, reward = reward, terminated=terminated, trial = node_trial, n_afc=self.n_afc, parent=action_leaf,)
 
 
         ## if terminal node, there are no more action leaves to choose from
@@ -187,7 +180,6 @@ class MonteCarloTreeSearch():
             remaining_ro_rewards.append(total_reward)
 
         self.tree_rewards.append(total_reward)
-        # assert len(remaining_ro_rewards)+first_trial+1 == self.horizon_trial + 1, 'remaining RO rewards do not match number of trials\n n remaining RO rewards: {}, n trials: {}'.format(len(remaining_ro_rewards), self.horizon_trial + 1)
         return total_reward 
 
 
@@ -202,32 +194,30 @@ class MonteCarloTreeSearch():
         for i in range(tree_len - 2, -1, -1):
             discounted_returns[i] = self.tree_rewards[i] + self.discount_factor * discounted_returns[i + 1]
 
-        ## Loop through the tree path
+        ## loop through the tree path
         node = self.tree.root
         for depth, action in enumerate(self.tree_actions):
 
-            ## Get the corresponding action leaf
+            ## get the corresponding action leaf
             action_leaf = node.action_leaves[action]
 
-            ## Discounted reward from the current node to the terminal node
+            ## discounted reward from the current node to the terminal node
             discounted_reward = discounted_returns[depth]
 
             ## update visit counts and performance estimates
             action_leaf.n_action_visits += 1
             node.n_state_visits += 1
 
-            ## Incremental average update for performance
+            ## incremental average update for performance
             action_leaf.performance += (
                 (discounted_reward - action_leaf.performance) / action_leaf.n_action_visits
             )
 
-
             ## save per-node max and min Q values to normalise Qs in UCT calculation
             node.max_Q = max(node.max_Q, action_leaf.performance)
             node.min_Q = min(node.min_Q, action_leaf.performance)
-
             
-            ## Move to the next node in the path if not at the end
+            ## move to the next node in the path if not at the end
             if depth < tree_len - 1:
                 next_node_id = self.node_id_path[depth+1]
                 node = action_leaf.children[next_node_id]
@@ -246,13 +236,13 @@ class MonteCarloTreeSearch():
                 ## save rewards of each step in the tree - i.e. the reward of making each move in the tree
                 to_append = [np.nan] * self.n_afc
                 to_append[action] = self.tree_rewards[depth]
-                self.tree_cost_tracker[depth].append(to_append)
+                self.tree_reward_tracker[depth].append(to_append)
 
                 ## updates, conditional on first action
                 first_action = self.tree_actions[0]
                 to_append = [np.nan] * self.n_afc
                 to_append[first_action] = self.tree_rewards[depth]
-                self.conditional_tree_cost_tracker[action][depth].append(to_append)
+                self.conditional_tree_reward_tracker[action][depth].append(to_append)
 
 
 
@@ -261,7 +251,7 @@ class MonteCarloTreeSearch():
     def compute_UCT(self, node, action_leaf, min_Q=None, max_Q=None): 
         assert action_leaf.n_action_visits > 0 or action_leaf.terminated, 'action leaf has not been visited: {}'.format(action_leaf)
         
-        ## standard case
+        ## standard UCT
         # exploitation_term = action_leaf.performance
         # exploration_term = self.exploration_constant * sqrt(log(node.n_state_visits) / action_leaf.n_action_visits)
         
@@ -281,41 +271,20 @@ class MonteCarloTreeSearch():
         log_N = log(node.n_state_visits)
         c = self.exploration_constant
 
-        ## or, scale c by recursive sum of discounted rewwards from current node to end of horizon -e.g. for horizon 3, self.env.N + self.env.N*discount + self.env.N*discount^2 + self.env.N*discount^3
+        ## or, scale c by recursive sum of discounted rewwards from current node to end of horizon
         # c = self.exploration_constant * (self.env.N/2 * (1 - self.discount_factor**(self.horizon - node.trial + 1)) / (1 - self.discount_factor)) ## AFC
         # c = self.exploration_constant * (1/2 * (1 - self.discount_factor**(self.horizon - node.trial + 1)) / (1 - self.discount_factor)) ## bandit
         # norm_term = 1
         # log_N = log(node.n_state_visits) 
         # min_Q = 0
 
-        ## or, no normalisation
-        # c = self.exploration_constant
-        # log_N = log(node.n_state_visits)
-        # norm_term = 1
-        # min_Q = 0
-
-        ## or, normalise by the max reward of the env (which is known in these cases)
-        # c = self.exploration_constant
-        # norm_term = (1-self.discount_factor**(self.horizon-node.trial))/(1-self.discount_factor) ## bandit
-        # # norm_term = self.env.N * norm_term ## AFC
-        # min_Q = 0
-        # log_N = log(node.n_state_visits)
-
         best_leaf = None
         best_uct = -float('inf')
         n_ties = 0
-        
-        # if node.trial==0:
-        #     print()
 
-        # ## debugging: force first action if trial==0
-        # if node.trial==self.root_trial:
-        #     return list(node.action_leaves.values())[0]
 
         for leaf in node.action_leaves.values():
             uct = (leaf.performance - min_Q) / norm_term + c * sqrt(log_N / leaf.n_action_visits)
-            # if node.trial==0:
-            #     print('exploitation: {}, exploration: {}, uct: {}'.format((leaf.performance - min_Q) / norm_term, c * sqrt(log_N / leaf.n_action_visits), uct))
             if uct > best_uct:
                 best_uct = uct
                 best_leaf = leaf
@@ -334,22 +303,18 @@ class MonteCarloTreeSearch_AFC(MonteCarloTreeSearch):
         super().__init__(env, tree, exploration_constant, discount_factor, horizon, debug)
 
     ## node_ids are local keys: they only need to distinguish sibling state nodes under the same action leaf.
-    ## Given (parent node, action), the path is fixed (posterior samples only differ in costs), so the child's
-    ## belief state is fully determined by the costs observed along that path, i.e. the obs returned by env.step().
-    ## NB: if paths are ever sampled per simulation, the key must also include the path coordinates.
+    ## Since paths are fixed, the child's belief state is fully determined by the observations along that path
     def init_node_id(self, obs=None, parent_node_id=None):
 
-        ## root: obs is the full (x, y, cost) history; convert it to a hashable form
+        ## root: obs is the full (x, y, outcome) history; convert it to a hashable form
         if parent_node_id is None:
             return tuple(map(tuple, np.asarray(obs).tolist()))
 
-        ## child: obs is the tuple of costs along the chosen path
+        ## child: obs is the tuple of outcomes along the chosen path
         return tuple(obs)
     
-    ## in AFC, there is no meaningful state of the MDP, so belief state just contains the trial number
+    ## in AFC, there is no meaningful 'state' of the MDP, so belief state just contains the trial number
     def check_node(self, node):
-        # assert np.array_equal(node.belief_state[:2*self.n_afc].reshape(self.n_afc,2), self.env.current), 'mismatch between node and env state\n node: {} \n env: {}'.format(node.belief_state[:2*self.n_afc].reshape(self.n_afc,2), self.env.current)
-        # assert node.belief_state[0] == self.env.trial, 'mismatch between node and env trial\n node: {} \n env: {}'.format(node.belief_state[0], self.env.trial)
         assert node.trial == self.env.trial, 'mismatch between node and env trial\n node: {} \n env: {}'.format(node.trial, self.env.trial)
 
 
@@ -371,17 +336,16 @@ class MonteCarloTreeSearch_AFC(MonteCarloTreeSearch):
     def rollout_policy(self):
 
         ### greedy: take the path with the highest (weighted) reward under the sampled MDP; first max on ties
-        path_rewards = self.env.weighted_path_costs(self.env.trial)
-        ro_action = path_rewards.index(max(path_rewards))
-
+        # path_rewards = self.env.weighted_path_values(self.env.trial)
+        # ro_action = path_rewards.index(max(path_rewards))
         
         ### RANDOM: randomly choose between the paths
-        # ro_action = random.choice(range(self.n_afc))
+        ro_action = random.choice(range(self.n_afc))
 
         return ro_action
     
 
-# 2. Bandit-specific MCTS
+### bandit-specific MCTS
 class MonteCarloTreeSearch_Bandit(MonteCarloTreeSearch):
     """MCTS subclass with bandit-appropriate node IDs and rollout policy."""
 
@@ -392,7 +356,6 @@ class MonteCarloTreeSearch_Bandit(MonteCarloTreeSearch):
 
     
     ## node_id is the sufficient statistic for the belief state in the bandit: the counts of successes and failures for each arm
-    ## stored as a flat tuple of length n_arms*2: (s0, f0, s1, f1, ...)
     def init_node_id(self, obs=None, parent_node_id=None):
         """
         Node ID = sufficient statistic for Beta-Bernoulli bandit:
@@ -406,7 +369,7 @@ class MonteCarloTreeSearch_Bandit(MonteCarloTreeSearch):
         if len(obs) == 0:
             return tuple(counts)
 
-        ## fast path for single observation tuple (common case during tree traversal)
+        ## fast path for single observation tuple
         if isinstance(obs, tuple):
             arm = int(obs[0])
             if obs[1] == 1:
@@ -446,87 +409,11 @@ class MonteCarloTreeSearch_Bandit(MonteCarloTreeSearch):
         ## greedy wrt/ current MDP?
         # ro_action = np.argmax(self.env.p_dist)
 
-        ## learned Q values - e-greedy
-        # Q = self.env.Q
-        # best_a = np.argmax(Q)
-        # if random.random() < 0.5:  # epsilon = 0.5
-        #     ro_action = random.randrange(self.n_afc)
-        # else:
-        #     ro_action = best_a
-
-
         return ro_action
 
     def check_node(self, node):
         assert node.trial == self.env.trial, \
             f'mismatch: node trial={node.trial}, env trial={self.env.trial}'
-
-
-# 3. Empowerment-specific MCTS
-class MonteCarloTreeSearch_Emp(MonteCarloTreeSearch):
-    """MCTS subclass with bandit-appropriate node IDs and rollout policy."""
-
-    def __init__(self, env, tree, exploration_constant=2,
-                 discount_factor=0.99, horizon=None, debug=False):
-        super().__init__(env, tree, exploration_constant,
-                         discount_factor, horizon, debug)
-
-    
-    ## node_id is the sufficient statistic for the multinomial distirbution in the empowerment problem: the counts of each outcome for each arm
-    def init_node_id(self, obs=None, parent_node_id=None):
-        """
-        Node ID = sufficient statistic for multinomial bandit:
-        per-arm counts for each outcome, stored as a flat tuple of length
-        n_afc * n_outcomes: (arm0_o0, arm0_o1, ..., arm1_o0, ...).
-        """
-        n_outcomes = self.env.n_outcomes
-
-        if parent_node_id is not None:
-            counts = list(parent_node_id)
-        else:
-            counts = [0] * (self.n_afc * n_outcomes)
-
-        if len(obs) == 0:
-            return tuple(counts)
-
-        ## fast path for single observation tuple (common during tree traversal)
-        if isinstance(obs, tuple):
-            arm = int(obs[0])
-            outcome = int(obs[1])
-            counts[arm * n_outcomes + outcome] += 1
-            return tuple(counts)
-
-        ## numpy array path (used for initial obs from real env)
-        if obs.ndim == 1:
-            obs = obs.reshape(1, -1)
-
-        for action, outcome in obs:
-            arm = int(action)
-            counts[arm * n_outcomes + int(outcome)] += 1
-
-        return tuple(counts)
-
-
-    def refresh_env(self, env=None):
-        if env is not None:
-            self.env = env.unwrapped if hasattr(env, 'unwrapped') else env
-
-        self.root_trial = self.env.trial
-        self.horizon_trial = min(self.root_trial + self.horizon,
-                                 self.env.n_trials - 1)
-        self.env.set_trunc_trial(self.horizon_trial)
-
-    def rollout_policy(self):
-
-        ## random
-        ro_action = int(random.random() * self.n_afc)
-
-        return ro_action
-
-    def check_node(self, node):
-        assert node.trial == self.env.trial, \
-            f'mismatch: node trial={node.trial}, env trial={self.env.trial}'
-
 
 
 
@@ -546,7 +433,6 @@ class Node:
         self.node_id = node_id
 
         ## save the max and min Q values observed among the children of this action node, for normalization purposes in the UCB formula
-        ## (pure-Python inf avoids cpyext numpy overhead under PyPy; numerically identical to np.inf)
         self.max_Q = float('-inf')
         self.min_Q = float('inf')
 
@@ -609,9 +495,7 @@ class Tree:
                        ):
 
         ## create a new node
-        node = Node(state=state, node_id=node_id, reward=reward, terminated=terminated, trial = trial,
-                    n_afc=n_afc
-                    )
+        node = Node(state=state, node_id=node_id, reward=reward, terminated=terminated, trial = trial, n_afc=n_afc)
 
 
         ### store parent-child relationships

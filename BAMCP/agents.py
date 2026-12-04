@@ -14,13 +14,13 @@ import warnings
 import heapq 
 from collections import defaultdict
 from IPython.display import display, clear_output
-from utils import *
+from BAMCP.utils import *
 from scipy.special import beta, logsumexp, digamma, comb, betaln
-from MCTS import *
+from BAMCP.MCTS import *
 
 
-### base farmer model
-class Farmer(ABC):
+### base model shared by BAMCP and CE 
+class Base(ABC):
 
     def __init__(self,
                  mcts_class=None, run_fn=None, 
@@ -57,10 +57,6 @@ class Farmer(ABC):
             env.receive_task_params(self.task_params)
 
         ## make sampler if there is not one, otherwise we just need to update the sampler's observations
-        # if not hasattr(self, 'sampler') or self.sampler is None:
-        #     self.sampler = env.make_sampler()
-        # else:
-        #     self.sampler.set_obs(env.obs)
         self.sampler = env.make_sampler()
 
         ## if dealing with context priors, give this to the sampler
@@ -89,49 +85,6 @@ class Farmer(ABC):
         # CPs = softmax(Q/self.temp)
         return CPs
 
-
-    ## loss function
-    def loss_func(self, df_trials):
-
-        ## flatten + other init
-        self.p_choice_flat = self.p_choice[:,:,:,1].flatten() ## i.e. p(choose path B)
-        if len(self.p_choice_flat) != len(df_trials):
-            # warnings.warn('p_choice_flat length does not match df_trials length. Check your data!')
-            print('p_choice_flat length does not match df_trials length for participant {}. Truncating p_choice_flat to match df_trials length.'.format(df_trials['pid'].values[0]))
-            self.p_choice_flat = self.p_choice_flat[:len(df_trials)] ## i.e. truncate to match df_trials length
-        # self.p_choice_flat = self.p_choice_flat[~np.isnan(self.p_choice_flat)]
-        self.ppt_choices = (df_trials['path_chosen']=='b').values
-
-
-        ## numerical stability
-        self.p_choice_flat[(self.p_choice_flat==0) & (self.ppt_choices)] = 0 + np.finfo(float).tiny
-        self.p_choice_flat[(self.p_choice_flat==1) & (~self.ppt_choices)] = 1 - np.finfo(float).eps
-
-        ## negative log likelihood
-        self.trial_loss[self.ppt_choices] = np.log(self.p_choice_flat[self.ppt_choices])
-        self.trial_loss[~self.ppt_choices] = np.log((1-self.p_choice_flat[~self.ppt_choices]))
-        self.loss = -np.nansum(self.trial_loss)
-
-
-    ## pseudo r^2
-    def pseudo_r2(self, df_trials):
-        
-        ## calculate loss under null (random choice)
-        n_trials = len(df_trials)
-        p_choice_null = np.ones(n_trials) * 0.5
-        loss_null = -np.sum(np.log(p_choice_null))
-
-        ## pseudo r^2
-        pseudo_r2 = 1 - (self.loss / loss_null)
-
-        ## LLR test?
-        llr = 2 * (loss_null - self.loss)
-        df = 2
-        p_value = scipy.stats.chi2.sf(llr, df)
-
-        return pseudo_r2, p_value
-    
-
     ## run agent — delegates to the injected run function
     def run(self, *args, **kwargs):
         return self.run_fn(self, *args, **kwargs)
@@ -139,7 +92,7 @@ class Farmer(ABC):
 
 
 ## define subclasses
-class BAMCP(Farmer):
+class BAMCP(Base):
 
     def __init__(self,
                  mcts_class, run_fn,
@@ -151,20 +104,17 @@ class BAMCP(Farmer):
             mcts_class, run_fn,
             temp, lapse, horizon, exploration_constant, discount_factor, n_samples,
             **task_params)
+        self.debug = task_params.get('debug', False)
+        
+        ## task-specific params
         self.aligned_weight = task_params.get('aligned_weight', 1.0)
         self.orthogonal_weight = task_params.get('orthogonal_weight', 1.0)
-        self.debug = task_params.get('debug', False) ## record per-simulation diagnostics in self.mcts (slower)
 
 
     ## initialise MCTS object for tree search
     def init_mcts(self, env, reset=True):
-        """
-        Initialise or update the MCTS object for tree search.
 
-        Args:
-            env: The environment to use for MCTS.
-            reset: If True, create a new MCTS object. If False, update the existing one.
-        """
+        ## create a new MCTS object
         if reset:
             tree = Tree()
             self.mcts = self._mcts_class(
@@ -175,21 +125,17 @@ class BAMCP(Farmer):
                 horizon=self.horizon,
                 debug=self.debug,
             )
+
+        ## or, update the existing object
         else:
             self.mcts.refresh_env(env)
 
 
     ## tree search using this agent's internal MCTS object
     def search(self):
-        """
-        Perform MCTS search using this agent's internal MCTS object.
-            
-        Returns:
-            action: The selected action.
-            MCTS_estimates: The Q-value estimates for each action.
-        """
+
         if self.mcts is None:
-            raise ValueError("MCTS object has not been initialized. Call run() with agent='BAMCP' first.")
+            raise ValueError("MCTS object has not been initialized")
 
         ## check root
         assert self.mcts.root_trial == self.mcts.env.trial, 'trial mismatch between env and tree at start of search\n env trial: {} \n tree trial: {}'.format(self.mcts.env.trial, self.mcts.root_trial)
@@ -201,11 +147,11 @@ class BAMCP(Farmer):
         #     n_samples = int(self.n_samples/2)
         # n_samples = int(self.n_samples)
 
-        ## receding number of samples based on remaining trials - e.g. for n_trials = 4, we have 4/4, then 3/4, then 2/4, then 1/4 of the original n_samples
+        ## or, receding number of samples based on remaining trials
         n_samples = int(self.n_samples * self.mcts.env.n_trials/(self.mcts.env.n_trials - self.mcts.env.trial))
         self.all_posterior_MDPs = self.sampler.sample_mdps(n_samples)
 
-        ## debugging trackers: cleared for each search
+        ## debugging trackers
         debug = self.mcts.debug
         if debug:
             self.mcts.reset_trackers()
@@ -214,8 +160,6 @@ class BAMCP(Farmer):
         for s in range(n_samples):
             
             ## root sampling of new posterior
-            # posterior_MDP = self.all_posterior_MDPs[s]
-            # self.mcts.env.receive_predictions(posterior_MDP)
             self.mcts.env = self.all_posterior_MDPs[s]
 
             ## selection, expansion, simulation
@@ -225,7 +169,7 @@ class BAMCP(Farmer):
             ##backup
             self.mcts.backup()
 
-            ## update Q tracker (once every root action has been expanded)
+            ## update Q tracker
             if debug:
                 root_leaves = self.mcts.tree.root.action_leaves.values()
                 if all(leaf is not None for leaf in root_leaves):
@@ -250,18 +194,8 @@ class BAMCP(Farmer):
         assert self.mcts.env.trial == self.mcts.root_trial, 'trial mismatch between env and MCTS\n env: {} \n MCTS: {}'.format(env_copy.trial, self.mcts.root_trial)
         assert self.mcts.env.sim == True, 'env not in sim mode'
 
-
         ## search
         MCTS_Q = self.search()
-
-        # ## debugging plot
-        # # toplot_mean = np.mean([MDP.costs == self.sampler.low_cost for MDP in self.all_posterior_MDPs], axis=0) ## mean of binary grids
-        # toplot_mean = self.sampler.mean_mdp() ## or actual posterior mean
-        # fig, axs = plt.subplots(1,1, figsize=(5,5))
-        # plot_r(toplot_mean, axs, title = 'Posterior reward distribution\nmean of all root samples\nMCTS Q: {}'.format(np.round(MCTS_Q,2)))
-        # plot_traj([env_copy.path_states[self.mcts.root_trial][c] for c in range(self.mcts.n_afc)], ax = axs)
-        # plot_obs(env_copy.obs, ax = axs, text=True)
-        # plt.show()
 
         return MCTS_Q
     
@@ -277,15 +211,12 @@ class BAMCP(Farmer):
 
         if next_node_id in self.mcts.tree.root.action_leaves[action].children:
             self.mcts.tree.prune(action, next_node_id)
-            # assert np.array_equal(self.mcts.tree.root.belief_state[2*self.mcts.n_afc:], costs), 'error in root update\n root state: {} \n costs: {}'.format(self.mcts.tree.root.belief_state[2*self.mcts.n_afc:], costs)
-            # assert np.array_equal(self.mcts.tree.root.belief_state[1:], costs), 'error in root update\n root state: {} \n costs: {}'.format(self.mcts.tree.root.belief_state[2*self.mcts.n_afc:], costs)
             assert self.mcts.tree.root.trial == t+1, 'trial mismatch after pruning\n env trial: {}, MCTS trial: {}'.format(t, self.mcts.tree.root.trial)
             tree_reset = False
         else:
             tree_reset = True
 
-        ## hacky: unless full BAMCP with real future paths and full horizon, reset the tree
-        # if (not self.real_future_paths) or (self.horizon < (env_copy.n_trials-t-1)):
+        ## hacky: unless full horizon, reset the tree, since Q-value estimates are effectively truncated 
         if self.horizon < (env_copy.n_trials-t-1):
             tree_reset = True
     
@@ -293,7 +224,7 @@ class BAMCP(Farmer):
         
 
 
-
+## certainty-equivalent agent (no sampling)
 class CE(BAMCP):
     def __init__(self,
                  mcts_class, run_fn,
@@ -314,7 +245,7 @@ class CE(BAMCP):
         return CE_Q
 
 
-    ## trivially need to do this
+    ## (trivially need to do this)
     def update_tree(self, env_copy, action):
-        return True  # default: always reset
+        return True
     

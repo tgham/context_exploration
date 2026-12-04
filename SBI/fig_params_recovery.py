@@ -11,20 +11,12 @@ import argparse
 # ==========================================
 # 1. CONFIGURATION & PATHS
 # ==========================================
-
-
-# Parameters Config
 PARAMS = [
-    'temp',
     'lapse',
+    'horizon',
+    'temp',
     'aligned_weight','orthogonal_weight',
-    'horizon'
 ]
-
-# Discrete (categorical) params. These are recovered as a modal category rather
-# than a continuous point estimate, so they get a confusion-matrix panel (true
-# vs recovered mode) instead of a scatter + r/RMSE. Mirrors DISCRETE_PARAMS in
-# SBI/hpc/tesbi.py.
 DISCRETE_PARAMS = {'horizon'}
 
 # LaTeX formatted names
@@ -37,8 +29,8 @@ PARAM_DISPLAY_NAMES = {
 }
 
 # Plot Settings
-N_COLS = 3 
-MAX_POINTS = 2000 # Downsample for plotting speed if N is huge
+PANEL_SIZE = 2.6 
+MAX_POINTS = 2000
 
 # ==========================================
 # 2. PLOS STYLING SETUP
@@ -66,8 +58,25 @@ STYLE = {
 # 3. CORE FUNCTIONS
 # ==========================================
 
+def grid_shape(n):
+    if n <= 3:
+        return 1, max(n, 1)
+    ncols = int(np.ceil(np.sqrt(n)))
+    return int(np.ceil(n / ncols)), ncols
+
+
+def available_params(df, params):
+    keep = []
+    for p in params:
+        rec_col = f"mode_{p}" if (p in DISCRETE_PARAMS and f"mode_{p}" in df.columns) else f"mu_{p}"
+        if f"gt_{p}" in df.columns and rec_col in df.columns:
+            keep.append(p)
+        else:
+            print(f"Skipping '{p}': no recovery columns (fixed param?)")
+    return keep
+
+
 def load_data(csv_path):
-    """Loads the recovery details CSV."""
     print(f"Loading recovery data from: {csv_path}")
     if not csv_path.exists():
         raise FileNotFoundError(
@@ -91,9 +100,6 @@ def get_stats(x, y):
     return r, rmse
 
 def plot_discrete_recovery(ax, df, param):
-    """Confusion-matrix panel for a categorical param: true category (rows) vs
-    recovered modal category (cols), shaded by per-true-row recovery rate and
-    annotated with rate and raw count. Title carries overall modal accuracy."""
     col_true, col_mode = f"gt_{param}", f"mode_{param}"
     if col_true not in df.columns or col_mode not in df.columns:
         print(f"Warning: Missing discrete columns for {param}. Skipping.")
@@ -139,22 +145,19 @@ def plot_discrete_recovery(ax, df, param):
 
 
 def plot_recovery_grid(df, params, output_path):
-    """
-    Generates a publication-quality grid of True vs. Recovered parameters.
-    """
-    n_params = len(params)
-    n_rows = int(np.ceil(n_params / N_COLS))
+    params = available_params(df, params)
+    n_rows, n_cols = grid_shape(len(params))
 
-    # Calculate figure size: PLOS width is ~7.5 inches. 
-    fig, axes = plt.subplots(n_rows, N_COLS, figsize=(7.5, n_rows * 2.6), dpi=300)
+    # Calculate figure size: PLOS width is ~7.5 inches.
+    fig, axes = plt.subplots(n_rows, n_cols,
+                             figsize=(min(7.5, PANEL_SIZE * n_cols), n_rows * PANEL_SIZE),
+                             dpi=300, squeeze=False)
     axes = axes.flatten()
 
     for i, param in enumerate(params):
         ax = axes[i]
 
-        # Discrete params get a confusion matrix instead of a scatter. Fall back
-        # to the continuous scatter if mode_ columns are absent (e.g. an older
-        # recovery CSV produced before MNPE handling).
+        # Discrete params get a confusion matrix instead of a scatter
         if param in DISCRETE_PARAMS and f"mode_{param}" in df.columns:
             plot_discrete_recovery(ax, df, param)
             continue
@@ -196,17 +199,6 @@ def plot_recovery_grid(df, params, output_path):
         lims = [v_min - pad, v_max + pad]
         current_ticks = None
 
-        # --- Special Handling for Chi and Delta ---
-        if param in ['q_d', 'q_s']:
-            # Force range [0.48, 1.02] and explicit ticks including 0.5
-            lims = [0.48, 1.02]
-            current_ticks = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
-
-        # --- Special Handling for Chi' and Delta' ---
-        elif param in ['q_d_n', 'q_s_n']:
-            # Force range [-0.02, 1.02] for cleaner look
-            lims = [-0.02, 1.02]
-            current_ticks = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
 
         # Apply settings
         ax.set_xlim(lims)
@@ -248,7 +240,7 @@ def plot_recovery_grid(df, params, output_path):
         ax.spines['right'].set_visible(False)
 
     # Hide empty subplots
-    for j in range(i + 1, len(axes)):
+    for j in range(len(params), len(axes)):
         axes[j].axis("off")
 
     plt.tight_layout()
@@ -270,7 +262,6 @@ if __name__ == "__main__":
         parser.add_argument("--n1_pre", type = int, default = 20000, help = "Simulations for pretraining/Round 1")
         parser.add_argument("--n2", type = int, default = 15000, help = "Simulations for SNPE Round 2")
         parser.add_argument("--n_samples", type = int, default = 10000, help = "BAMCP samples")
-        parser.add_argument("--method", type = str, default = '2_step', help = "SBI method")
         args = parser.parse_args()
 
         # --- Directory Setup ---
@@ -278,12 +269,7 @@ if __name__ == "__main__":
         PROJECT_ROOT = CURRENT_DIR.parent
 
         DATA_DIR = PROJECT_ROOT / "data"
-        if args.method == '2_step':
-            OUT_DIR = PROJECT_ROOT / f"outputs/2_step/{args.n1_pre}_n1sims_{args.n2}_n2sims_{args.n_samples}_samples"
-        elif args.method == 'e2e':
-            OUT_DIR = PROJECT_ROOT / f"outputs/e2e/{args.n1_pre}_sims_{args.n_samples}_samples"
-        else:
-            raise ValueError(f"Unknown method: {args.method}. Please choose '2step' or 'e2e'.")
+        OUT_DIR = PROJECT_ROOT / f"outputs/{args.n1_pre}_sims_{args.n_samples}_samples"
 
         # Ensure output directory exists
         FIG_DIR = OUT_DIR / "figs"

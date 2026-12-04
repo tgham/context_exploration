@@ -15,13 +15,9 @@ import heapq
 import copy
 from collections import defaultdict
 from IPython.display import display, clear_output
-from utils import *
-from scipy.stats import rankdata, truncnorm
-from scipy.linalg import cholesky
-from base_kernels import *
+from BAMCP.utils import *
 from itertools import permutations, combinations
-from samplers import GridSampler
-from numba import njit
+from BAMCP.samplers import GridSampler
 
 
 
@@ -32,6 +28,37 @@ class Actions(Enum):
     down = 3
 
 class GridEnv(gym.Env):
+    """
+    Grid task in which each cell holds a Bernoulli outcome.
+
+    Outcome convention:
+        success_val: value of a success (e.g. no cost / a reward)
+        failure_val: value of a failure (e.g. a cost / no reward)
+        p_success:   (N, N) probability that each cell is a success
+        outcomes:    (N, N) realised outcome value of each cell (success_val or failure_val)
+
+    The `objective` sets the outcome values:
+        'costs':   success_val = 0, failure_val = -1
+        'rewards': success_val = 1, failure_val = 0
+        'both':    success_val = 1, failure_val = -1
+    """
+
+    ## old attribute names -> new names, for unpickling envs saved before the success/failure rename
+    _LEGACY_ATTRS = {
+        'costs': 'outcomes',
+        'costss': 'outcomes_by_trial',
+        'low_cost': 'success_val',
+        'high_cost': 'failure_val',
+        'p_costs': 'p_success',
+        'path_actual_costs': 'path_actual_values',
+        'path_expected_costs': 'path_expected_values',
+    }
+
+    def __setstate__(self, state):
+        for old, new in self._LEGACY_ATTRS.items():
+            if old in state and new not in state:
+                state[new] = state.pop(old)
+        self.__dict__.update(state)
 
     def __init__(self, N, n_trials, expt_info, beta_params=None, seed=None):
         
@@ -66,7 +93,6 @@ class GridEnv(gym.Env):
         self.info = {} ## dummy info for compatibility with gym API
 
         ## define actions
-
         """
         The following dictionary maps abstract actions from `self.action_space` to 
         the direction we will walk in if that action is taken.
@@ -77,7 +103,7 @@ class GridEnv(gym.Env):
         self.direction_to_action = {tuple(v): k for k, v in enumerate(self.action_to_direction)}
         self.n_actions = 4
 
-        ## action labels (NB these deviate from env action space, bc axes are flipped for plotting
+        ## action labels (NB these deviate from env action space, because axes are flipped for plotting
         self.action_labels = ['down', 'right', 'up', 'left']
 
         ## define abstract sequences
@@ -94,11 +120,11 @@ class GridEnv(gym.Env):
         while not init_done:
             paths_found = False
             if self.objective == 'rewards':
-                self.high_cost, self.low_cost = 0, 1
+                self.failure_val, self.success_val = 0, 1
             elif self.objective == 'costs':
-                self.high_cost, self.low_cost = -1, -0
+                self.failure_val, self.success_val = -1, -0
             elif self.objective == 'both':
-                self.high_cost, self.low_cost = -1, 1
+                self.failure_val, self.success_val = -1, 1
             self.alpha_row = beta_params['alpha_row']
             self.beta_row = beta_params['beta_row']
             self.alpha_col = beta_params['alpha_col']
@@ -108,23 +134,23 @@ class GridEnv(gym.Env):
             if self.context == 'row':
                 self.row_p = np.random.beta(self.alpha_row,self.beta_row, self.N)
                 self.col_q = np.ones(self.N)
-                self.p_costs = np.outer(self.row_p, self.col_q)
+                self.p_success = np.outer(self.row_p, self.col_q)
             elif self.context == 'column':
                 self.row_p = np.ones(self.N)
                 self.col_q = np.random.beta(self.alpha_col, self.beta_col, self.N)
-                self.p_costs = np.outer(self.row_p, self.col_q)
+                self.p_success = np.outer(self.row_p, self.col_q)
 
 
-            ####  define costs
+            ####  define outcomes
 
-            ## actual binary costs for each trial, assuming they are the same across trials
-            self.costs = np.array([self.high_cost if r>self.p_costs.flatten()[ri] else self.low_cost for ri, r in enumerate(np.random.random(self.N**2))]).reshape(self.N, self.N)
+            ## actual binary outcomes (success/failure) for each cell, assuming they are the same across trials
+            self.outcomes = np.array([self.failure_val if r>self.p_success.flatten()[ri] else self.success_val for ri, r in enumerate(np.random.random(self.N**2))]).reshape(self.N, self.N)
 
-            ## check if decent spread of high and low costs - i.e. mean cost should be around the mean of the two costs, +/- some tolerance
-            mean_cost = np.mean(self.costs)
-            ideal_mean_cost = (self.high_cost + self.low_cost)/2
+            ## check if decent spread of successes and failures - i.e. mean outcome should be around the mean of the two outcome values, +/- some tolerance
+            mean_outcome = np.mean(self.outcomes)
+            ideal_mean_outcome = (self.failure_val + self.success_val)/2
             tol = 0.05
-            if (mean_cost<ideal_mean_cost-tol) or (mean_cost>ideal_mean_cost+tol):
+            if (mean_outcome<ideal_mean_outcome-tol) or (mean_outcome>ideal_mean_outcome+tol):
                 continue
 
             ## init trial info, depending on the expt type
@@ -137,8 +163,8 @@ class GridEnv(gym.Env):
             self.path_actions = []
             self.sampled_abstract_sequences = []
             self.context_alignment = []
-            self.path_actual_costs = []
-            self.path_expected_costs = []
+            self.path_actual_values = []
+            self.path_expected_values = []
             self.n_trials = n_trials
             self.path_aligned_states = []  ## states on each path that are aligned with context
             self.path_orthogonal_states = []  ## states on each path that are orthogonal to context
@@ -157,7 +183,6 @@ class GridEnv(gym.Env):
                     self.sampled_abstract_sequences.append(sampled_abstract_sequences)
 
                     ## more info on A and B wrt/ orientation and context
-                    
                     dominant_axis_list = [self.dominant_axis_A, self.dominant_axis_B, self.dominant_axis_C]
                     for si, s_a_s in enumerate(sampled_abstract_sequences):
                         alignment_tmp = []
@@ -181,21 +206,18 @@ class GridEnv(gym.Env):
                         self.context_alignment.append(alignment_tmp)
 
 
-                    ## save expected costs of the paths
-                    path_actual_costs = []
-                    path_expected_costs = []
+                    ## save actual and expected (summed outcome) values of the paths
+                    path_actual_values = []
+                    path_expected_values = []
                     for path in self.path_states[t]:
-                        
-                        ## pq = p(high cost)
-                        # path_cost = np.sum([self.p_costs[x, y]*self.high_cost + (1-self.p_costs[x, y])*self.low_cost for x, y in path]) 
 
-                        ## pq = p(low cost)
-                        path_expected_cost = np.sum([self.p_costs[x, y]*self.low_cost + (1-self.p_costs[x, y])*self.high_cost for x, y in path])
-                        path_actual_cost = np.sum([self.costs[x, y] for x, y in path])
-                        path_expected_costs.append(path_expected_cost)
-                        path_actual_costs.append(path_actual_cost)
-                    self.path_expected_costs.append(path_expected_costs)
-                    self.path_actual_costs.append(path_actual_costs)
+                        ## pq = p(success)
+                        path_expected_value = np.sum([self.p_success[x, y]*self.success_val + (1-self.p_success[x, y])*self.failure_val for x, y in path])
+                        path_actual_value = np.sum([self.outcomes[x, y] for x, y in path])
+                        path_expected_values.append(path_expected_value)
+                        path_actual_values.append(path_actual_value)
+                    self.path_expected_values.append(path_expected_values)
+                    self.path_actual_values.append(path_actual_values)
                     
                     paths_found = True
 
@@ -231,19 +253,6 @@ class GridEnv(gym.Env):
                     
                 for t in range(self.n_trials-1):
 
-                    ### calculate the number of states in the current path that appear in the future set
-
-                    ## no repeats (e.g. if [x,y] appears in trials 2 and 3, only count it once)
-                    # future_states = []
-                    # for next_t in range(t+1, self.n_trials):
-                    #     for next_path in self.path_states[next_t]:
-                    #         future_states.extend(next_path)
-                    # n_intersections = []
-                    # for path in self.path_states[t]:
-                    #     intersections = set(path).intersection(set(future_states))
-                    #     n_intersections.append(len(intersections) -2) ## -2 if start and end are shared
-                    # self.path_n_intersections.append(n_intersections)
-
                     ## overlaps
                     n_overlaps = []
                     for path in self.path_states[t]:
@@ -271,7 +280,6 @@ class GridEnv(gym.Env):
                         n_overlaps.append(len(intersections))
                     self.path_future_overlaps.append(n_overlaps)
                     self.most_overlap.append(np.argmax(n_overlaps))
-            
 
 
                     ## for each path, check how many subsequently visited states are on rows or columns covered by these paths
@@ -361,14 +369,6 @@ class GridEnv(gym.Env):
                     init_done = True
                     self.path_aligned_states, self.path_orthogonal_states, self.path_weights = self.get_alignment(self.path_states)
                     self.get_future_states()
-                    self.enumerate_valid_paths()
-
-                ## or, very very restrictive: as above, but also require first path to have more overlaps in total...
-                # total_first_overlaps = self.path_future_row_and_col_overlaps[0]
-                # if (relevant_overlap_ratio >= overlap_ratio_tol) & (relevant_first_overlaps[1]>relevant_first_overlaps[0]) & (irrelevant_overlap_ratio>=overlap_ratio_tol) & (irrelevant_first_overlaps[1]<irrelevant_first_overlaps[0]) & (total_first_overlaps[0]>total_first_overlaps[1]):
-                #     self.same_overlaps = False
-                #     self._trial = 0
-                #     init_done = True
 
 
                 ## or just skip this if debugging...
@@ -377,7 +377,6 @@ class GridEnv(gym.Env):
                 # self._trial = 0
                 # self.path_aligned_states, self.path_orthogonal_states, self.path_weights  = self.get_alignment(self.path_states)
                 # self.get_future_states()
-                # self.enumerate_valid_paths()
 
             t+=1
             if t>500:
@@ -401,18 +400,14 @@ class GridEnv(gym.Env):
     def set_trunc_trial(self, trunc_trial):
         self.trunc_trial = trunc_trial
 
-    def sim_clone(self, costs):
-        """
-        Returns a lightweight shallow copy of the environment, injecting
-        the newly sampled MDP components (e.g. costs).
-        """
+    ## create lightweight shallow copy of env
+    def sim_clone(self, outcomes):
         sim_env = copy.copy(self)
 
         # Inject the new underlying sampled MDP dynamics
-        sim_env.costs = costs
+        sim_env.outcomes = outcomes
         sim_env.sim = True
 
-        # no precomputed path table: step() / weighted_path_costs() compute from the cost grid
         sim_env._path_table = None
         sim_env._sample_idx = None
 
@@ -422,32 +417,32 @@ class GridEnv(gym.Env):
     ## FUNCTIONS OPTIMISED FOR SIMULATION - PRECOMPUTE AS MUCH AS POSSIBLE
     def sim_clones(self, sample_grids):
         """
-        Create one sim env per sampled cost grid (e.g. posterior samples for MCTS).
+        Create one sim env per sampled outcome grid (e.g. posterior samples for MCTS).
 
-        Paths are fixed, so only the cost grid differs between samples. So for every trial within the
-        search horizon (current trial to trunc_trial), the observation and weighted cost of each path
+        Paths are fixed, so only the outcome grid differs between samples. So for every trial within the
+        search horizon (current trial to trunc_trial), the observation and weighted value of each path
         are precomputed here, vectorised across samples. The table is shared by all clones, and each
         clone knows its own sample index, which makes each simulated step() a table lookup.
 
         Args:
-            sample_grids: (S, N, N) array of sampled cost grids.
+            sample_grids: (S, N, N) array of sampled outcome grids.
         Returns:
             list of S sim envs.
         """
-        ## shared table; None for trials outside the search horizon
-        ##   path_obs[t][a][s]: list of costs along path a on trial t, under sample s
-        ##   path_costs[t][s]:  list over paths of the weighted path cost on trial t, under sample s
+        ### shared table
+         ##   path_obs[t][a][s]: list of outcomes along path a on trial t, under sample s
+         ##   path_values[t][s]:  list over paths of the weighted path value on trial t, under sample s
         path_obs = [None] * self.n_trials
-        path_costs = [None] * self.n_trials
+        path_values = [None] * self.n_trials
         for t in range(self._trial, self.trunc_trial + 1):
-            path_obs[t], costs_t = [], []
+            path_obs[t], values_t = [], []
             for a, path in enumerate(self.path_states[t]):
                 path = np.asarray(path, dtype=np.int64)
-                cell_costs = sample_grids[:, path[:, 0], path[:, 1]]       # (S, L)
-                path_obs[t].append(cell_costs.tolist())
-                costs_t.append(self._weighted_sum(cell_costs, self.path_weights[t][a]))
-            path_costs[t] = np.stack(costs_t, axis=1).tolist()             # (S, n_afc)
-        table = (path_obs, path_costs)
+                cell_outcomes = sample_grids[:, path[:, 0], path[:, 1]]       # (S, L)
+                path_obs[t].append(cell_outcomes.tolist())
+                values_t.append(self._weighted_sum(cell_outcomes, self.path_weights[t][a]))
+            path_values[t] = np.stack(values_t, axis=1).tolist()             # (S, n_afc)
+        table = (path_obs, path_values)
 
         sim_envs = []
         for s in range(sample_grids.shape[0]):
@@ -456,38 +451,36 @@ class GridEnv(gym.Env):
             sim_envs.append(sim_env)
         return sim_envs
 
-    def _weighted_sum(self, path_costs, path_weight_idx):
+    def _weighted_sum(self, cell_outcomes, path_weight_idx):
         """
-        Weighted cost of a path: sum_k cost_k * sim_weight_map[path_weight_idx[k]].
-        path_costs has shape (L,) or (S, L). Summation runs left to right over path cells,
-        so all code paths give bit-identical results.
+        Weighted value of a path: sum_k outcome_k * sim_weight_map[path_weight_idx[k]].
+        cell_outcomes has shape (L,) or (S, L).
         """
-        path_costs = np.asarray(path_costs, dtype=np.float64)
+        cell_outcomes = np.asarray(cell_outcomes, dtype=np.float64)
         w = self.sim_weight_map[np.asarray(path_weight_idx)]
-        total = path_costs[..., 0] * w[0]
+        total = cell_outcomes[..., 0] * w[0]
         for k in range(1, len(w)):
-            total = total + path_costs[..., k] * w[k]
+            total = total + cell_outcomes[..., k] * w[k]
         return total
 
-    def weighted_path_costs(self, t):
-        """Subjective (reward-weighted) cost of each path on trial t, under this env's cost grid."""
-        table = getattr(self, '_path_table', None)   # getattr: envs pickled before this attribute existed
+    def weighted_path_values(self, t):
+        """Subjective (aligned/orthogonal-weighted) value of each path on trial t, under this env's outcome grid."""
+        table = getattr(self, '_path_table', None)
         if table is not None and table[1][t] is not None:
             return table[1][t][self._sample_idx]
-        return [float(self._weighted_sum(self.costs[tuple(np.asarray(path).T)], self.path_weights[t][a]))
+        return [float(self._weighted_sum(self.outcomes[tuple(np.asarray(path).T)], self.path_weights[t][a]))
                 for a, path in enumerate(self.path_states[t])]
 
     def path_obs(self, t, action):
-        """Observation from taking path `action` on trial t: tuple of the costs along the path, in path order."""
+        """Observation from taking path `action` on trial t: tuple of the outcomes along the path, in path order."""
         table = getattr(self, '_path_table', None)
         if table is not None and table[0][t] is not None:
             return tuple(table[0][t][action][self._sample_idx])
         path = np.asarray(self.path_states[t][action])
-        return tuple(self.costs[path[:, 0], path[:, 1]].tolist())
+        return tuple(self.outcomes[path[:, 0], path[:, 1]].tolist())
 
     ## reset the environment
     def reset(self, seed=None):
-        # We need the following line to seed self.np_random
         super().reset(seed=seed)
 
         ## initialise trial info
@@ -498,81 +491,36 @@ class GridEnv(gym.Env):
         if self._trial == 0:
             self.obs = np.empty((0, 3), dtype=int)
         
-
-        ## hack... remove this once we've created new envs
-        if not hasattr(self, 'costs'):
-            self.costs = self.costss[self._trial]
+        ## hack to deal with old envs...
+        if not hasattr(self, 'outcomes'):
+            self.outcomes = self.outcomes_by_trial[self._trial]
         if not hasattr(self, 'info'):
             self.info = {}
         if not hasattr(self, 'path_weights'):
             self.path_aligned_states, self.path_orthogonal_states, self.path_weights = self.get_alignment(self.path_states)
 
 
-    ## sample paths and SGs for AFC expt
+    ## sample paths
     def sample_paths(self):
         diff_axes = False
         while not diff_axes:
 
-            ## sample a pair of abstract sequences
-            # seq_idxs = np.random.choice(len(abstract_sequences), size=self.n_afc, replace=False) 
-
-            ## or, ensure that we don't sample the first or last (i.e. straight line) sequences
+            ## sample a pair of abstract sequences, ensuring that we don't have straight line seqs
             seq_idxs = np.random.randint(1, len(self.abstract_sequences)-1, size=self.n_afc) 
             sampled_abstract_sequences = [self.abstract_sequences[i] for i in seq_idxs]
 
             if self.n_afc == 2:
                 if len(self.starts)==0:
                     
-                    ## choose the longest vertical and horizontal paths
-                    # if self.context == 'column':
-                    #     sampled_abstract_sequences = [abstract_sequences[0], abstract_sequences[-1]]
-                    # elif self.context == 'row':
-                    #     sampled_abstract_sequences = [abstract_sequences[-1], abstract_sequences[0]]
-                    # diff_axes = True
-
-                    ## or, one is a long path, the other is an L path, as long as they have different axes
-                    # first_or_last = np.random.choice([0, -1])
-                    # sampled_abstract_sequences[0] = abstract_sequences[first_or_last]
-                    # L_path_idx = np.random.choice([i for i in range(2,len(abstract_sequences)-2)])
-                    # sampled_abstract_sequences[1] = abstract_sequences[L_path_idx]
-                    # if ((sampled_abstract_sequences[0][0]>sampled_abstract_sequences[0][1]) and (sampled_abstract_sequences[1][0]<sampled_abstract_sequences[1][1])) or ((sampled_abstract_sequences[0][0]<sampled_abstract_sequences[0][1]) and (sampled_abstract_sequences[1][0]>sampled_abstract_sequences[1][1])):
-                    #     diff_axes = True
-
-                    ## or, one of each L, but for consistency let's keep the first one dominant in  the direction of the context
-                    # if self.context == 'column':
-                    #     if ((sampled_abstract_sequences[0][0]<sampled_abstract_sequences[0][1]) and (sampled_abstract_sequences[1][0]>sampled_abstract_sequences[1][1])):
-                    #         diff_axes = True
-                    # elif self.context == 'row':
-                    #     if ((sampled_abstract_sequences[0][0]>sampled_abstract_sequences[0][1]) and (sampled_abstract_sequences[1][0]<sampled_abstract_sequences[1][1])):
-                    #         diff_axes = True
-
-                    ## or, as above, but no need to keep consistency - as long as one is dominant in each direction
-                    # one_vertical = False
-                    # one_horizontal = False
-                    # for s_a_s in sampled_abstract_sequences:
-                    #     if s_a_s[0] > s_a_s[1]:
-                    #         one_vertical = True
-                    #     elif s_a_s[0] < s_a_s[1]:
-                    #         one_horizontal = True
-                    # if one_vertical and one_horizontal:
-                    #     diff_axes = True
-                    
-
-                    ## or, two Ls of the same kind, where each arm is the same length 
+                    ## for t0, we want two Ls of the same kind, where each arm is the same length 
                     sampled_abstract_sequences = [self.abstract_sequences[len(self.abstract_sequences)//2], self.abstract_sequences[len(self.abstract_sequences)//2]]
                     diff_axes = True
                 else:
 
-                    ## dominant in the same way
-                    # if ((sampled_abstract_sequences[0][0]>sampled_abstract_sequences[0][1]) and (sampled_abstract_sequences[1][0]>sampled_abstract_sequences[1][1])) or ((sampled_abstract_sequences[0][0]<sampled_abstract_sequences[0][1]) and (sampled_abstract_sequences[1][0]<sampled_abstract_sequences[1][1])):
-                    
-                    ## one of each
+                    ## one vertically dominant, one horizontally dominant
                     if ((sampled_abstract_sequences[0][0]>sampled_abstract_sequences[0][1]) and (sampled_abstract_sequences[1][0]<sampled_abstract_sequences[1][1])) or ((sampled_abstract_sequences[0][0]<sampled_abstract_sequences[0][1]) and (sampled_abstract_sequences[1][0]>sampled_abstract_sequences[1][1])):
                         diff_axes = True
 
-                    ## choose the two of the longest vertical paths
-                    # sampled_abstract_sequences = [self.abstract_sequences[-2], self.abstract_sequences[-2]]
-                    # diff_axes=True
     
             elif self.n_afc > 2:
                 
@@ -608,10 +556,6 @@ class GridEnv(gym.Env):
         max_common_within_trial = 1
         max_common_across_trials = (self.path_len-1)/2
         vals_diff = False
-        
-        ## debugging
-        # max_common_within_trial = np.inf
-        # max_common_across_trials = np.inf
 
 
         ### get the concrete sequences
@@ -642,8 +586,6 @@ class GridEnv(gym.Env):
 
                     ## or, if first trial, put them in either top left and bottom right, or top right and bottom left corners
                     if len(self.starts)==0:
-                        # transformation = 'xy'
-                        # reverse = False
                         if corner_pairing == 0:
                             if s_a_s_i==0:
                                 start = np.array([0, 0])
@@ -733,14 +675,7 @@ class GridEnv(gym.Env):
             n_common_within_trial, n_common_across_trials = self.check_overlap(path_states,0)
 
             
-            ### optional: prevent overlaps with t1
-
-            ## no t2-t1 overlaps
-            # if len(self.starts)==1:
-            #     if n_common_across_trials>0:
-            #         n_common_across_trials = np.inf ## i.e. force failure unless there are 0 overlaps
-
-            ## or, no overlaps with t1 on any trial
+            ## prevent overlaps with t1 on any trial
             if len(self.starts)>0:
                 common_with_t1 = 0
                 for path_t1 in self.path_states[0]:
@@ -750,13 +685,13 @@ class GridEnv(gym.Env):
                     n_common_across_trials = np.inf ## i.e. force failure unless there are 0 overlaps
 
             
-            ### check that the costs of the paths are sufficiently different
+            ### check that the values of the paths are sufficiently different
 
             ## absolute difference in value
             t = len(self.starts)
-            path_costs = [np.sum([self.costs[x, y] for x, y in path]) for path in path_states]
-            cost_tol = self.N/3
-            vals_diff = np.abs(max(path_costs) - min(path_costs)) >= cost_tol
+            path_values = [np.sum([self.outcomes[x, y] for x, y in path]) for path in path_states]
+            value_tol = self.N/3
+            vals_diff = np.abs(max(path_values) - min(path_values)) >= value_tol
 
         ## final randomisation of order of the two options
         order = np.random.permutation(self.n_afc)
@@ -768,189 +703,6 @@ class GridEnv(gym.Env):
         
         return sampled_abstract_sequences, path_actions, path_states, starts, goals
     
-
-    def sample_paths_given_future_states(self, t):
-        """
-        Sample paths that only contain states from future_states for trial t.
-        Uses precomputed valid paths from enumerate_valid_paths().
-        
-        Args:
-            t: Trial index to sample paths for
-        """
-        
-        if not hasattr(self, 'valid_future_path_info') or self.valid_future_path_info is None:
-            raise RuntimeError("valid_future_path_info is not precomputed. Call enumerate_valid_paths() first.")
-        
-        if len(self.valid_future_path_info[t]) < self.n_afc:
-            raise RuntimeError(f"Not enough valid paths found in future_states for trial {t}. Found {len(self.valid_future_path_info[t])}, need {self.n_afc}.")
-        
-        # Separate paths by dominant axis
-        vertical_dominant = []  # more vertical moves than horizontal
-        horizontal_dominant = []  # more horizontal moves than vertical
-        
-        for path_info in self.valid_future_path_info[t]:
-            path, actions, abstract_seq = path_info
-            num_vertical, num_horizontal = abstract_seq
-            if num_vertical > num_horizontal:
-                vertical_dominant.append(path_info)
-            elif num_horizontal > num_vertical:
-                horizontal_dominant.append(path_info)
-            # Skip L-shaped paths with equal arms for the diff_axes requirement
-        
-        if self.n_afc == 2 and (len(vertical_dominant) == 0 or len(horizontal_dominant) == 0):
-            raise RuntimeError("Cannot find paths with different dominant axes in future_states.")
-        
-        # Try to find a valid pair of paths
-        max_attempts = 1000
-        max_common_within_trial = 1
-        
-        for attempt in range(max_attempts):
-            if self.n_afc == 2:
-                # Pick one from each category
-                v_idx = np.random.randint(len(vertical_dominant))
-                h_idx = np.random.randint(len(horizontal_dominant))
-                selected = [vertical_dominant[v_idx], horizontal_dominant[h_idx]]
-            else:
-                # For n_afc > 2, randomly sample from all valid paths
-                indices = np.random.choice(len(self.valid_future_path_info[t]), size=self.n_afc, replace=False)
-                selected = [self.valid_future_path_info[t][i] for i in indices]
-            
-            path_states = [sel[0] for sel in selected]
-            path_actions = [sel[1] for sel in selected]
-            sampled_abstract_sequences = [sel[2] for sel in selected]
-            starts = [path[0] for path in path_states]
-            goals = [path[-1] for path in path_states]
-            
-            # Check criteria
-            # 1. Different start and goal locations
-            n_distinct_starts = len(set([tuple(s) for s in starts]))
-            n_distinct_goals = len(set([tuple(g) for g in goals]))
-            if n_distinct_starts != self.n_afc or n_distinct_goals != self.n_afc:
-                continue
-            
-            # 2. Start/goal of one path not on another path
-            diff_starts = True
-            for i in range(self.n_afc):
-                path_A = set(map(tuple, path_states[i]))
-                for j in range(self.n_afc):
-                    if i != j:
-                        path_B = set(map(tuple, path_states[j]))
-                        if tuple(starts[i]) in path_B or tuple(goals[i]) in path_B or tuple(starts[j]) in path_A or tuple(goals[j]) in path_A:
-                            diff_starts = False
-                            break
-                if not diff_starts:
-                    break
-            if not diff_starts:
-                continue
-            
-            # 3. Check overlap within trial
-            path_states_tuples = [tuple(map(tuple, path)) for path in path_states]
-            n_common_within_trial, _ = self.check_overlap(path_states_tuples, 0)
-            if n_common_within_trial > max_common_within_trial:
-                continue
-            
-            # All criteria met!
-            break
-        else:
-            raise RuntimeError(f"Exceeded maximum attempts ({max_attempts}) while selecting valid path pairs from enumerated paths.")
-        
-        # Final randomisation of order
-        # order = np.random.permutation(self.n_afc)
-        # sampled_abstract_sequences = [sampled_abstract_sequences[i] for i in order]
-        # path_states_tuples = [path_states_tuples[i] for i in order]
-        # path_actions = [path_actions[i] for i in order]
-        # starts = [starts[i] for i in order]
-        # goals = [goals[i] for i in order]
-
-        ## for consistency, let's keep the first one vertically dominant and the second one horizontally dominant (if n_afc=2)
-        if self.n_afc == 2:
-            if sampled_abstract_sequences[0][0] < sampled_abstract_sequences[0][1]:
-                sampled_abstract_sequences[0], sampled_abstract_sequences[1] = sampled_abstract_sequences[1], sampled_abstract_sequences[0]
-                path_states_tuples[0], path_states_tuples[1] = path_states_tuples[1], path_states_tuples[0]
-                path_actions[0], path_actions[1] = path_actions[1], path_actions[0]
-                starts[0], starts[1] = starts[1], starts[0]
-                goals[0], goals[1] = goals[1], goals[0]
-        
-        return sampled_abstract_sequences, path_actions, path_states_tuples, starts, goals
-
-    def enumerate_valid_paths(self):
-        """
-        For each trial, enumerate all valid L-shaped paths (at most 1 turn) of the required length 
-        that lie entirely within future_states for that trial.
-        
-        Requires self.future_states to be precomputed (via get_future_states).
-        
-        Stores:
-            self.valid_future_path_info: List of n_trials lists, where each inner list contains
-                (path, actions, abstract_seq) tuples:
-                    - path: numpy array of shape (path_len+1, 2) with coordinates
-                    - actions: list of action indices
-                    - abstract_seq: (num_vertical, num_horizontal) tuple
-        """
-        if not hasattr(self, 'future_states') or self.future_states is None:
-            raise RuntimeError("future_states not computed. Call get_future_states() first.")
-        
-        self.valid_future_path_info = []
-        
-        for t in range(self.n_trials):
-            future_states = self.future_states[t]
-            valid_paths_tmp = []
-            
-            # Get all valid starting points for this trial
-            valid_coords = np.argwhere(future_states == 1)
-            
-            # For each abstract sequence (num_right moves, num_up moves) with at most 1 turn
-            for abstract_seq in self.abstract_sequences:
-                num_right, num_up = abstract_seq
-                
-                # Try all 4 transformations and 2 reverse options
-                for transformation in ['none', 'x', 'y', 'xy']:
-                    for reverse in [False, True]:
-                        
-                        # For each potential starting point
-                        for start_coord in valid_coords:
-                            start = start_coord.copy()
-                            path, actions = self.generate_concrete_sequence(
-                                num_right, num_up, 
-                                start=start, 
-                                transformation=transformation, 
-                                reverse=reverse
-                            )
-                            
-                            # Check if entire path is within bounds and in future_states
-                            if np.any(path < 0) or np.any(path >= self.N):
-                                continue
-                            
-                            # Check all states are in future_states
-                            all_valid = True
-                            for state in path:
-                                if future_states[state[0], state[1]] != 1:
-                                    all_valid = False
-                                    break
-                            
-                            if all_valid:
-                                # Determine the actual abstract sequence after transformation/reverse
-                                # by counting vertical vs horizontal moves
-                                if len(path) > 1:
-                                    diffs = np.diff(path, axis=0)
-                                    num_vertical = np.sum(np.abs(diffs[:, 0]))  # changes in row
-                                    num_horizontal = np.sum(np.abs(diffs[:, 1]))  # changes in column
-                                    actual_abstract = (num_vertical, num_horizontal)
-                                else:
-                                    actual_abstract = (0, 0)
-                                
-                                valid_paths_tmp.append((path, actions, actual_abstract))
-            
-            # Remove duplicates (same path coordinates) for this trial
-            trial_valid_paths = []
-            seen = set()
-            for path, actions, abstract_seq in valid_paths_tmp:
-                path_tuple = tuple(map(tuple, path))
-                if path_tuple not in seen:
-                    seen.add(path_tuple)
-                    trial_valid_paths.append((path, actions, abstract_seq))
-            
-            self.valid_future_path_info.append(trial_valid_paths)
 
 
     ## count number of overlapping states
@@ -973,27 +725,6 @@ class GridEnv(gym.Env):
             n_common_across_trials = 0
         return n_common_within_trial, n_common_across_trials
         
-
-
-
-
-
-    ## generate all possible Manhattan paths from start to goal
-    # def generate_paths(self, start, goal):
-
-    #     ## determine direction of cardinal movement
-    #     dx = goal[0] - start[0]
-    #     dy = goal[1] - start[1]
-
-    #     ## convert these dx and dy values into actions, as given by action_to_direction
-    #     x_actions = np.repeat(0, abs(dx)) if dx>0 else np.repeat(2, abs(dx))
-    #     y_actions = np.repeat(1, abs(dy)) if dy>0 else np.repeat(3, abs(dy))
-    #     moves = np.concatenate([x_actions, y_actions])
-
-    #     ## generate possible permutations of these moves
-    #     unique_paths = set(permutations(moves))
-
-    #     return unique_paths
 
 
     ### some more functions for path building
@@ -1043,7 +774,6 @@ class GridEnv(gym.Env):
             moves = [(-1, 0)] * num_right + [(0, -1)] * num_up
         else:
             raise ValueError("Invalid transformation")
-        # random.shuffle(moves)  # Randomize order while preserving counts
         
         state = start.copy()
         path = [state.copy()]
@@ -1076,8 +806,8 @@ class GridEnv(gym.Env):
             self.set_sim_weights(aligned_weight, orthogonal_weight)
 
     ## receiving predictions from the agent
-    def receive_predictions(self, costs):
-        self.costs = costs
+    def receive_predictions(self, outcomes):
+        self.outcomes = outcomes
 
 
     ## construct a task-specific sampler for this environment
@@ -1088,42 +818,30 @@ class GridEnv(gym.Env):
     
     ## take a whole path using pre-computed path_states
     def step(self, action):
-        """
-        Take path `action` on the current trial.
-
-        Args:
-            action: index of the path to take from path_states[self._trial]
-
-        Returns (standard gym outputs):
-            obs:        tuple of the costs observed along the path, in path order
-                        (the coordinates are implied by the trial and action). Also stored as self.trial_obs.
-            cost:       sim mode:  subjective cost, weighted by sim_weight_map (aligned vs orthogonal cells)
-                        real mode: actual (unweighted) total cost of the path
-            terminated: True if this was the final trial
-            truncated:  True if the search horizon (trunc_trial) has been reached
-            info:       dummy dict
-        In real mode, the (x, y, cost) of each visited cell is also appended to the history self.obs.
-        """
         t = self._trial
         self.trial_obs = self.path_obs(t, action)
 
+        ## in simulation, 'observed' outcomes are subjectively weighted by aligned/orthogonal weights
         if self.sim:
-            cost = self.weighted_path_costs(t)[action]
+            reward = self.weighted_path_values(t)[action]
+
+        ## actual interaction with the env
         else:
             path = np.asarray(self.path_states[t][action], dtype=np.int64)
-            costs = np.asarray(self.trial_obs, dtype=np.float64)
-            self.obs = np.vstack([self.obs, np.column_stack([path, costs])])
-            cost = sum(costs)
+            outcomes = np.asarray(self.trial_obs, dtype=np.float64)
+            self.obs = np.vstack([self.obs, np.column_stack([path, outcomes])])
+            reward = sum(outcomes)
 
-        # Mark as terminated if done final trial
+        ## mark as terminated if done final trial
         self.terminated = t >= self.n_trials - 1
 
         ## mark as truncated if we have reached horizon
         truncated = t >= self.trunc_trial
+        
         # Update trial counter
         self.increment_trial()
 
-        return self.trial_obs, cost, self.terminated, truncated, self.info
+        return self.trial_obs, reward, self.terminated, truncated, self.info
         
     
 
@@ -1140,11 +858,7 @@ class GridEnv(gym.Env):
             Populates self.path_aligned_states and self.path_orthogonal_states for all trials
         """
 
-        ## init list
-        # if not hasattr(self, 'path_aligned_states'):
-        #     self.path_aligned_states = []
-        # if not hasattr(self, 'path_orthogonal_states'):
-        #     self.path_orthogonal_states = []
+        ## init lists
         path_aligned_states = []
         path_orthogonal_states = []
         path_weights = []
@@ -1222,17 +936,8 @@ class GridEnv(gym.Env):
         return path_aligned_states, path_orthogonal_states, path_weights
 
 
-    ## get grid of upcoming states
+    ## get grid of upcoming states - i.e. intersections that may potentially be visited on any of the upcoming trials
     def get_future_states(self):
-        """
-        For each trial, compute which intersections may potentially be visited on any of the upcoming trials.
-        
-        Stores:
-            self.future_intersections: List of n_trials N*N binary arrays. 
-                For trial t, future_states[t][x, y] = 1 if state (x, y) 
-                appears on any path in any trial from t+1 onwards, 0 otherwise.
-                The final trial has all zeros (no upcoming trials).
-        """
         self.future_states = []
         
         for t in range(self.n_trials):
@@ -1248,55 +953,4 @@ class GridEnv(gym.Env):
                         future_grid[state[0], state[1]] = 1
             
             self.future_states.append(future_grid)
-
-
-    def get_future_axis_overlaps(self, trial, path):
-        """
-        For a given trial and path, count the number of future states that fall on the path's 
-        columns or rows (context-dependent relevant vs irrelevant).
-        
-        - In column context: relevant = count of future states on path's columns,
-                             irrelevant = count of future states on path's rows
-        - In row context: relevant = count of future states on path's rows,
-                          irrelevant = count of future states on path's columns
-        
-        Args:
-            trial: The trial index
-            path: List of (row, col) tuples representing the path states
-            
-        Returns:
-            n_relevant_future_overlaps: Number of future states on context-relevant axis
-            n_irrelevant_future_overlaps: Number of future states on context-irrelevant axis
-        """
-        if not hasattr(self, 'future_states') or self.future_states is None:
-            raise RuntimeError("future_states not computed. Call get_future_states() first.")
-        
-        # Get future states grid for this trial
-        future_grid = self.future_states[trial]
-        
-        # Get coordinates of future states
-        future_coords = np.argwhere(future_grid == 1)
-        future_states_set = {(coord[0], coord[1]) for coord in future_coords}
-        
-        # Get the set of columns and rows in the path
-        path_cols = {state[1] for state in path}
-        path_rows = {state[0] for state in path}
-        
-        # Count future states that fall on the path's columns
-        n_future_on_path_cols = sum(1 for state in future_states_set if state[1] in path_cols)
-        
-        # Count future states that fall on the path's rows
-        n_future_on_path_rows = sum(1 for state in future_states_set if state[0] in path_rows)
-        
-        # Return relevant and irrelevant based on context
-        if self.context == 'column':
-            n_relevant_future_overlaps = n_future_on_path_cols
-            n_irrelevant_future_overlaps = n_future_on_path_rows
-        elif self.context == 'row':
-            n_relevant_future_overlaps = n_future_on_path_rows
-            n_irrelevant_future_overlaps = n_future_on_path_cols
-        else:
-            raise ValueError(f"Unknown context: {self.context}")
-        
-        return n_relevant_future_overlaps, n_irrelevant_future_overlaps
         
