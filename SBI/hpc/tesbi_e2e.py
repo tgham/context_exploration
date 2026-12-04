@@ -111,7 +111,10 @@ PARAM_RANGES = {
     "lapse": (0.0, 1.0),
     "aligned_weight": (0.0, 3.0),
     "orthogonal_weight":   (0.0, 3.0),
-    "horizon": (0, 3),  # discrete: samples uniformly from {0, 1, 2, 3}
+    "horizon": (0, 
+                # 1
+                3
+                ),  # discrete: samples uniformly from {0, 1, 2, 3}
     }
 
 PARAM_ORDER = [
@@ -155,8 +158,10 @@ if USE_MNPE and tuple(int(p) for p in sbi.__version__.split(".")[:2]) < (0, 26):
 # Restrict  discrete parameters to specific subsets of values
 DISCRETE_PARAM_VALUES = {
     "horizon": [0,
-                # 1,2,
-                3],
+                # 1,
+                # 2,
+                3
+                ],
 }
 
 
@@ -170,9 +175,9 @@ def discrete_values(name: str) -> List[int]:
 
 FIXED_PARAMS = {
     "n_samples": 10000,
-    "exploration_constant": 3,
+    "exploration_constant": 2,
     "discount_factor":   0.9,
-    "temp": 0.25, ## override for now
+    "temp": 0.2, ## override for now
     # "horizon": 3, ## override for now
     # 'orthogonal_weight': 1,  # override for now
     # 'lapse': 0,  # override for now
@@ -215,8 +220,8 @@ FEATURES = [
     # 'aligned_path_aligned_arm_gen_net_costs',
     # 'orthogonal_path_aligned_arm_gen_net_costs',
 
-    'aligned_path_aligned_arm_len',
-    'orthogonal_path_aligned_arm_len',
+    # 'aligned_path_aligned_arm_len',
+    # 'orthogonal_path_aligned_arm_len',
     
     # 'aligned_path_aligned_arm_CE_vals',
     # 'aligned_path_orthogonal_arm_CE_vals',
