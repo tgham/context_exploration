@@ -107,7 +107,7 @@ print("-" * 60)
 
 # Parameter Ranges
 PARAM_RANGES = {
-    "temp": (0.0, 0.5), # ignore for now, fixed to 0.25
+    "temp": (0.01, 0.5),  # free param; when removed from PARAM_ORDER, fixed to FIXED_PARAMS["temp"]
     "lapse": (0.0, 1.0),
     "aligned_weight": (0.0, 3.0),
     "orthogonal_weight":   (0.0, 3.0),
