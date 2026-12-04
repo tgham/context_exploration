@@ -69,7 +69,7 @@ from sbi.utils import BoxUniform
 # PATH CONFIGURATION
 # ==============================================================================
 # Add project root to path so we can import MCTS, agents, runners
-PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from BAMCP.MCTS import MonteCarloTreeSearch_AFC
@@ -178,6 +178,15 @@ FIXED_PARAMS = {
 # Default fixed temp; a run at any other --temp gets a `_temp<temp>` dir suffix
 # (matching retemp.py's default output name).
 DEFAULT_TEMP = FIXED_PARAMS["temp"]
+
+# True when temp is inferred (listed in PARAM_ORDER) rather than fixed.
+TEMP_IS_FREE = "temp" in PARAM_ORDER
+
+# A param in PARAM_ORDER is inferred, so it must not also be fixed: FIXED_PARAMS
+# is merged on top of the sampled params (untransform, worker_simulate, PPC) and
+# would silently overwrite the sampled value with the fixed one.
+for _k in PARAM_ORDER:
+    FIXED_PARAMS.pop(_k, None)
 
 # Experiment Structure (expt 3: 32 cities × 1 day × 4 trials = 128 binary choices)
 HYPERPARAMS = {
@@ -823,8 +832,11 @@ def _extend_dataset(prior, n_existing: int, n_total: int, src_dir: Path) -> None
 
 
 def _run_dir_name(n_sims: int, n_samples: int, temp: float) -> str:
-    """Default run dir name; non-default temps get a `_temp<temp>` suffix."""
+    """Default run dir name; a free temp gets a `_freetemp` suffix, and a
+    non-default fixed temp gets a `_temp<temp>` suffix."""
     name = f"{n_sims}_sims_{n_samples}_samples"
+    if TEMP_IS_FREE:
+        return f"{name}_freetemp"
     return name if temp == DEFAULT_TEMP else f"{name}_temp{temp}"
 
 
@@ -1188,7 +1200,12 @@ def main():
     global RUN_DIR, DATA_PATH, COLUMNS_PATH, OMEGA_PATH
     global POSTF_PATH, RECOVERY_CSV, POST_SUMMARY_CSV
     FIXED_PARAMS["n_samples"] = args.n_samples
-    FIXED_PARAMS["temp"] = args.temp
+    if TEMP_IS_FREE:
+        if args.temp != DEFAULT_TEMP:
+            parser.error("--temp fixes the temperature, but temp is a free parameter "
+                         "(it is in PARAM_ORDER); set its prior in PARAM_RANGES instead.")
+    else:
+        FIXED_PARAMS["temp"] = args.temp
     RUN_DIR = ART_DIR / (args.run_dir or _run_dir_name(args.n_sims, args.n_samples, args.temp))
     RUN_DIR.mkdir(parents=True, exist_ok=True)
     DATA_PATH = RUN_DIR / "sim_data.npy"
