@@ -72,9 +72,9 @@ from sbi.utils import BoxUniform
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from MCTS import MonteCarloTreeSearch_AFC
-from agents import BAMCP
-from runners import run_grid
+from BAMCP.MCTS import MonteCarloTreeSearch_AFC
+from BAMCP.agents import BAMCP
+from BAMCP.runners import run_grid
 
 # ==============================================================================
 # DEVICE SETUP
@@ -122,8 +122,7 @@ PARAM_ORDER = [
                "horizon"
                ]
 
-# Parameters that are discrete integer categoricals rather than continuous.
-# When any of these appear in PARAM_ORDER, inference switches from SNPE to
+# If we have discrete params, inference switches from SNPE to
 # sbi's Mixed NPE (MNPE), which models the discrete dims with a categorical
 # mass network and the continuous dims with a normalising flow.
 DISCRETE_PARAMS = {"horizon"}
@@ -174,8 +173,6 @@ FIXED_PARAMS = {
     "discount_factor":   0.9,
     "temp": 0.25, ## override for now
     # "horizon": 3, ## override for now
-    # 'orthogonal_weight': 1,  # override for now
-    # 'lapse': 0,  # override for now
     }
 
 # Default fixed temp; a run at any other --temp gets a `_temp<temp>` dir suffix
@@ -197,8 +194,7 @@ N_TRIALS_TOTAL = HYPERPARAMS["n_cities"] * HYPERPARAMS["n_days"] * HYPERPARAMS["
 # ==============================================================================
 # FEATURE SCHEMA
 # ==============================================================================
-# SAVED_FIELDS: the per-trial schema persisted to disk after each simulation.
-# We actually save all features the simulator emits, but the encoder only sees a subset (FEATURES).
+## keep a record of the fields that are saved (i.e. all fields...)
 SAVED_FIELDS: Optional[List[str]] = None
 
 # FEATURES: subset of SAVED_FIELDS that the encoder actually sees
@@ -206,21 +202,8 @@ FEATURES = [
     "chose_orthogonal",
     "trial",
 
-    # "gen_net_successes_diff",
-    # "actual_net_successes_diff",
-
-    # 'aligned_path_actual_net_successes',
-    # 'orthogonal_path_actual_net_successes',
-    # 'aligned_path_gen_net_successes',
-    # 'orthogonal_path_gen_net_successes',
-
-    # 'aligned_path_aligned_arm_actual_net_successes',
-    # 'orthogonal_path_aligned_arm_actual_net_successes',
-    # 'aligned_path_aligned_arm_gen_net_successes',
-    # 'orthogonal_path_aligned_arm_gen_net_successes',
-
-    'aligned_path_aligned_arm_len',
-    'orthogonal_path_aligned_arm_len',
+    # 'aligned_path_aligned_arm_len',
+    # 'orthogonal_path_aligned_arm_len',
     
     # 'aligned_path_aligned_arm_CE_vals',
     # 'aligned_path_orthogonal_arm_CE_vals',
