@@ -69,7 +69,7 @@ from sbi.utils import BoxUniform
 # PATH CONFIGURATION
 # ==============================================================================
 # Add project root to path so we can import MCTS, agents, runners
-PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from BAMCP.MCTS import MonteCarloTreeSearch_AFC
@@ -107,18 +107,19 @@ print("-" * 60)
 
 # Parameter Ranges
 PARAM_RANGES = {
-    # "temp": (0.0, 0.5), # ignore for now, fixed to 0.25
+    "temp": (0.0, 0.5), # ignore for now, fixed to 0.25
     "lapse": (0.0, 1.0),
     "aligned_weight": (0.0, 3.0),
     "orthogonal_weight":   (0.0, 3.0),
     "horizon": (0, 
-                # 1
+                1,
+                2,
                 3
                 ),  # discrete: samples uniformly from {0, 1, 2, 3}
     }
 
 PARAM_ORDER = [
-                # "temp",
+                "temp",
                "lapse",
                 "aligned_weight",
                "orthogonal_weight",
@@ -157,8 +158,8 @@ if USE_MNPE and tuple(int(p) for p in sbi.__version__.split(".")[:2]) < (0, 26):
 # Restrict  discrete parameters to specific subsets of values
 DISCRETE_PARAM_VALUES = {
     "horizon": [0,
-                # 1,
-                # 2,
+                1,
+                2,
                 3
                 ],
 }
@@ -174,15 +175,14 @@ def discrete_values(name: str) -> List[int]:
 
 FIXED_PARAMS = {
     "n_samples": 10000,
-    "exploration_constant": 2,
+    "exploration_constant": 3,
     "discount_factor":   0.9,
-    "temp": 0.2, ## override for now
-    # "horizon": 3, ## override for now
+    # "temp": 0.2, ## override for now
     }
 
 # Default fixed temp; a run at any other --temp gets a `_temp<temp>` dir suffix
 # (matching retemp.py's default output name).
-DEFAULT_TEMP = FIXED_PARAMS["temp"]
+# DEFAULT_TEMP = FIXED_PARAMS["temp"]
 
 # Experiment Structure (expt 3: 32 cities × 1 day × 4 trials = 128 binary choices)
 HYPERPARAMS = {
@@ -1166,10 +1166,6 @@ def main():
 
     parser.add_argument("--n_samples", type=int, default=FIXED_PARAMS["n_samples"],
                         help="BAMCP MCTS rollouts per decision (samples per simulated model)")
-    parser.add_argument("--temp", type=float, default=DEFAULT_TEMP,
-                        help="Fixed softmax temperature for simulation/recovery/PPC. A non-default "
-                             "value uses run dir <n_sims>_sims_<n_samples>_samples_temp<temp> "
-                             "(e.g. a dataset produced by retemp.py --pipeline e2e).")
     parser.add_argument("--run_dir", type=str, default=None,
                         help="Run dir name under SBI/outputs/e2e/ (overrides the default name)")
     parser.add_argument("--density", choices=["nsf", "maf", "mdn"], default="nsf",
