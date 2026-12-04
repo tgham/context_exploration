@@ -177,12 +177,12 @@ FIXED_PARAMS = {
     "n_samples": 10000,
     "exploration_constant": 3,
     "discount_factor":   0.9,
-    # "temp": 0.2, ## override for now
+    "temp": 0.2, ## override for now
     }
 
 # Default fixed temp; a run at any other --temp gets a `_temp<temp>` dir suffix
 # (matching retemp.py's default output name).
-# DEFAULT_TEMP = FIXED_PARAMS["temp"]
+DEFAULT_TEMP = FIXED_PARAMS["temp"]
 
 # True when temp is inferred (listed in PARAM_ORDER) rather than fixed.
 TEMP_IS_FREE = "temp" in PARAM_ORDER
