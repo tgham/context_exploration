@@ -198,6 +198,27 @@ def set_free_temp(free: bool) -> None:
         PARAM_ORDER.insert(0, "temp")
         FIXED_PARAMS.pop("temp", None)
 
+
+DEFAULT_HORIZONS = list(DISCRETE_PARAM_VALUES["horizon"])
+
+
+def set_horizons(horizons: List[int]) -> None:
+    """Restrict the horizon values simulated and fitted (from --horizons).
+    With a single value there is nothing to infer: horizon is moved from
+    PARAM_ORDER into FIXED_PARAMS and inference falls back to SNPE."""
+    global USE_MNPE
+    lo, hi = PARAM_RANGES["horizon"][0], PARAM_RANGES["horizon"][-1]
+    horizons = sorted(set(int(h) for h in horizons))
+    bad = [h for h in horizons if not lo <= h <= hi]
+    if bad:
+        raise ValueError(f"--horizons values {bad} are outside the allowed range [{lo}, {hi}].")
+    DISCRETE_PARAM_VALUES["horizon"] = horizons
+    if len(horizons) == 1:
+        if "horizon" in PARAM_ORDER:
+            PARAM_ORDER.remove("horizon")
+        FIXED_PARAMS["horizon"] = horizons[0]
+    USE_MNPE = len(discrete_param_names()) > 0
+
 # Experiment Structure (expt 3: 32 cities × 1 day × 4 trials = 128 binary choices)
 HYPERPARAMS = {
     "n_trials": 4,
@@ -418,12 +439,15 @@ class MixedPrior(Distribution):
         return lp
 
 
-def make_prior() -> MixedPrior:
+def make_prior():
     """Constructs the prior from PARAM_RANGES (continuous params) and
-    `discrete_values` (discrete params)."""
+    `discrete_values` (discrete params). A plain BoxUniform when no discrete
+    params are inferred (e.g. a single --horizons value)."""
     cont = [k for k in PARAM_ORDER if k not in DISCRETE_PARAMS]
     low = torch.tensor([PARAM_RANGES[k][0] for k in cont], dtype=torch.float32, device=device)
     high = torch.tensor([PARAM_RANGES[k][1] for k in cont], dtype=torch.float32, device=device)
+    if not discrete_param_names():
+        return BoxUniform(low=low, high=high)
     disc_values = [torch.tensor(discrete_values(k), dtype=torch.float32, device=device)
                    for k in discrete_param_names()]
     return MixedPrior(low, high, disc_values)
@@ -810,13 +834,29 @@ def _extend_dataset(prior, n_existing: int, n_total: int, src_dir: Path) -> None
         torch.manual_seed(n_existing)
         omegas_new = sample_prior(prior, (n_new,))
     raw_new, fields = _parallel_simulate(omegas_new, seed_offset=n_existing)
+    raw_new = np.stack(raw_new)
     if fields != cols:
-        raise RuntimeError(
-            f"Simulator column schema changed since {src_dir} was built: {cols} -> {fields}."
-        )
+        # Schema drifted since the source was built: keep only the columns
+        # present in both (in the source's order) and drop the rest.
+        only_old = [c for c in cols if c not in fields]
+        only_new = [c for c in fields if c not in cols]
+        common = [c for c in cols if c in fields]
+        print(f"  [Extend] Simulator column schema differs from {src_dir}:")
+        print(f"    Missing from new sims (dropped from existing data): {only_old or 'none'}")
+        print(f"    Missing from existing data (dropped from new sims): {only_new or 'none'}")
+        missing_feats = [f for f in FEATURES if f not in common]
+        if missing_feats:
+            raise RuntimeError(
+                f"Cannot extend {src_dir}: columns required by FEATURES {missing_feats} "
+                f"are not present in both the existing and new sims."
+            )
+        raw_old = raw_old[:, :, [cols.index(c) for c in common]]
+        raw_new = raw_new[:, :, [fields.index(c) for c in common]]
+        fields = common
+        print(f"  [Extend] Merged dataset keeps {len(common)} common columns.")
 
     DATA_PATH.parent.mkdir(parents=True, exist_ok=True)
-    np.save(DATA_PATH, np.concatenate([raw_old, np.stack(raw_new)]))
+    np.save(DATA_PATH, np.concatenate([raw_old, raw_new]))
     np.save(OMEGA_PATH, np.concatenate([omegas_old, omegas_new.numpy()]))
     with open(COLUMNS_PATH, "w") as f:
         json.dump(fields, f, indent=2)
@@ -840,6 +880,9 @@ def _extend_dataset(prior, n_existing: int, n_total: int, src_dir: Path) -> None
 def _run_dir_name(n_sims: int, n_samples: int) -> str:
     """Default run dir name; a free-temp run gets a `_freetemp` suffix."""
     name = f"{n_sims}_sims_{n_samples}_samples"
+    horizons = DISCRETE_PARAM_VALUES["horizon"]
+    if horizons != DEFAULT_HORIZONS:
+        name += "_h" + "".join(str(h) for h in horizons)
     return f"{name}_freetemp" if TEMP_IS_FREE else name
 
 
@@ -1183,6 +1226,9 @@ def main():
     parser.add_argument("--free_temp", action="store_true",
                         help="Infer temp (prior PARAM_RANGES['temp']) instead of fixing it at "
                              "FIXED_PARAMS['temp']. Pass it to every stage of a free-temp run.")
+    parser.add_argument("--horizons", type=int, nargs="+", default=DEFAULT_HORIZONS,
+                        help="Horizon values to simulate and fit, e.g. --horizons 0 2 (default: all). "
+                             "A single value fixes horizon instead of inferring it. Pass it to every stage.")
     parser.add_argument("--n_samples", type=int, default=FIXED_PARAMS["n_samples"],
                         help="BAMCP MCTS rollouts per decision (samples per simulated model)")
     parser.add_argument("--run_dir", type=str, default=None,
@@ -1209,6 +1255,7 @@ def main():
     global POSTF_PATH, RECOVERY_CSV, POST_SUMMARY_CSV
     FIXED_PARAMS["n_samples"] = args.n_samples
     set_free_temp(args.free_temp)
+    set_horizons(args.horizons)
     RUN_DIR = ART_DIR / (args.run_dir or _run_dir_name(args.n_sims, args.n_samples))
     RUN_DIR.mkdir(parents=True, exist_ok=True)
     DATA_PATH = RUN_DIR / "sim_data.npy"
@@ -1224,6 +1271,7 @@ def main():
         "param_ranges": PARAM_RANGES,
         "fixed_params": FIXED_PARAMS,
         "discrete_params": discrete_param_names(),
+        "horizons": DISCRETE_PARAM_VALUES["horizon"],
         "trainer": "mnpe" if USE_MNPE else "snpe",
         "features": FEATURES,
         "encoder_out_dim": ENCODER_OUT_DIM,
