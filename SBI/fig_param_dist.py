@@ -329,8 +329,7 @@ def plot_distributions_by_horizon(df, params, output_path, horizon_col='horizon'
 def main():
     try:
         parser = argparse.ArgumentParser(description="Parameter Recovery Plotting Script")
-        parser.add_argument("--n1_pre", type = int, default = 20000, help = "Simulations for pretraining/Round 1")
-        parser.add_argument("--n2", type = int, default = 15000, help = "Simulations for SNPE Round 2")
+        parser.add_argument("--n_sims", type = int, default = 20000, help = "Simulations")
         parser.add_argument("--n_samples", type = int, default = 10000, help = "BAMCP samples")
         args = parser.parse_args()
 
@@ -340,7 +339,7 @@ def main():
         PROJECT_ROOT = CURRENT_DIR
 
         DATA_DIR = PROJECT_ROOT / "data"
-        OUT_DIR = PROJECT_ROOT / f"outputs/{args.n1_pre}_sims_{args.n_samples}_samples"
+        OUT_DIR = PROJECT_ROOT / f"outputs/{args.n_sims}_sims_{args.n_samples}_samples"
 
         # Ensure output directory exists
         FIG_DIR = OUT_DIR / "figs"
