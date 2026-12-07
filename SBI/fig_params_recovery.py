@@ -108,7 +108,8 @@ def plot_discrete_recovery(ax, df, param):
 
     x = df[col_true].to_numpy(float).round().astype(int)
     y = df[col_mode].to_numpy(float).round().astype(int)
-    cats = list(range(min(x.min(), y.min()), max(x.max(), y.max()) + 1))
+    # Only the horizon values that actually occur (e.g. {0, 3} -> 2x2, not 4x4)
+    cats = sorted(int(v) for v in set(np.unique(x)) | set(np.unique(y)))
     K = len(cats)
     idx = {c: i for i, c in enumerate(cats)}
 
@@ -259,17 +260,16 @@ def plot_recovery_grid(df, params, output_path):
 if __name__ == "__main__":
     try:
         parser = argparse.ArgumentParser(description="Parameter Recovery Plotting Script")
-        parser.add_argument("--n1_pre", type = int, default = 20000, help = "Simulations for pretraining/Round 1")
-        parser.add_argument("--n2", type = int, default = 15000, help = "Simulations for SNPE Round 2")
+        parser.add_argument("--n_sims", type = int, default = 20000, help = "Simulations")
         parser.add_argument("--n_samples", type = int, default = 10000, help = "BAMCP samples")
         args = parser.parse_args()
 
         # --- Directory Setup ---
-        CURRENT_DIR = Path(__file__).resolve().parent
+        CURRENT_DIR = Path(__file__).resolve()
         PROJECT_ROOT = CURRENT_DIR.parent
 
         DATA_DIR = PROJECT_ROOT / "data"
-        OUT_DIR = PROJECT_ROOT / f"outputs/{args.n1_pre}_sims_{args.n_samples}_samples"
+        OUT_DIR = PROJECT_ROOT / f"outputs/{args.n_sims}_sims_{args.n_samples}_samples"
 
         # Ensure output directory exists
         FIG_DIR = OUT_DIR / "figs"
