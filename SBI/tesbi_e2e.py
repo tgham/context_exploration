@@ -712,6 +712,25 @@ def _sim_config(n_sims: int) -> Dict:
     }
 
 
+def _comparable_cfg(cfg: Optional[Dict]) -> Optional[Dict]:
+    """A sim config reduced to what actually defines the simulated prior:
+    param_ranges is restricted to the continuous params being sampled (unused
+    entries, e.g. temp's range when temp is fixed, and discrete params, whose
+    values live in discrete_param_values, are ignored)."""
+    if cfg is None:
+        return None
+    cfg = dict(cfg)
+    order = cfg.get("param_order", [])
+    cfg["param_ranges"] = {k: v for k, v in cfg.get("param_ranges", {}).items()
+                           if k in order and k not in DISCRETE_PARAMS}
+    return cfg
+
+
+def _cfg_diff(cached: Dict, expected: Dict) -> Dict:
+    cached, expected = _comparable_cfg(cached), _comparable_cfg(expected)
+    return {k: (cached.get(k), expected[k]) for k in expected if cached.get(k) != expected[k]}
+
+
 def _simulate_or_load(
     omegas: torch.Tensor, seed_offset: int,
     data_path: Optional[Path], columns_path: Optional[Path], omega_path: Optional[Path],
@@ -749,10 +768,10 @@ def _simulate_or_load(
         if sim_config_path.exists():
             with open(sim_config_path, "r") as f:
                 cached_cfg = json.load(f)
-        if cached_cfg != expected_cfg:
+        if _comparable_cfg(cached_cfg) != _comparable_cfg(expected_cfg):
             diff = (
                 "no sim_config.json (dataset predates cache validation)" if cached_cfg is None
-                else {k: (cached_cfg.get(k), expected_cfg[k]) for k in expected_cfg if cached_cfg.get(k) != expected_cfg[k]}
+                else _cfg_diff(cached_cfg, expected_cfg)
             )
             raise RuntimeError(
                 f"Cached simulations in {data_path.parent} do not match the current "
@@ -809,8 +828,8 @@ def _extend_dataset(prior, n_existing: int, n_total: int, src_dir: Path) -> None
     with open(src_cfg, "r") as f:
         cached_cfg = json.load(f)
     expected_cfg = json.loads(json.dumps(_sim_config(n_existing)))
-    if cached_cfg != expected_cfg:
-        diff = {k: (cached_cfg.get(k), expected_cfg[k]) for k in expected_cfg if cached_cfg.get(k) != expected_cfg[k]}
+    if _comparable_cfg(cached_cfg) != _comparable_cfg(expected_cfg):
+        diff = _cfg_diff(cached_cfg, expected_cfg)
         raise RuntimeError(
             f"Cannot extend {src_dir}: its simulation config does not match the current one: {diff}."
         )
@@ -880,9 +899,6 @@ def _extend_dataset(prior, n_existing: int, n_total: int, src_dir: Path) -> None
 def _run_dir_name(n_sims: int, n_samples: int) -> str:
     """Default run dir name; a free-temp run gets a `_freetemp` suffix."""
     name = f"{n_sims}_sims_{n_samples}_samples"
-    horizons = DISCRETE_PARAM_VALUES["horizon"]
-    if horizons != DEFAULT_HORIZONS:
-        name += "_h" + "".join(str(h) for h in horizons)
     return f"{name}_freetemp" if TEMP_IS_FREE else name
 
 
