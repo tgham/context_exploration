@@ -1331,3 +1331,8 @@ def path_distr_diff(samples_A, samples_B, metric='OT', one_sided=None):
         raise ValueError(f"Unknown metric: {metric}")
 
     return dist
+
+
+## save fig
+def save_fig(fig, filename, path = 'manuscript figs/affinity/', format='pdf',):
+    fig.savefig(path + filename+ f'.{format}', format=format, bbox_inches="tight", pad_inches=0.02)
