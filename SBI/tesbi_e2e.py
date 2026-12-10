@@ -459,6 +459,15 @@ def sample_prior(prior: MixedPrior, shape) -> torch.Tensor:
     return prior.sample(shape).cpu()
 
 
+def add_derived_params(df: pd.DataFrame) -> pd.DataFrame:
+    """Adds weight index W = (w_aligned - w_orthogonal) / (w_aligned + w_orthogonal)
+    per row (one row per joint posterior sample). In [-1, 1]; NaN if both are 0."""
+    if {"aligned_weight", "orthogonal_weight"} <= set(df.columns):
+        a, o = df["aligned_weight"], df["orthogonal_weight"]
+        df["weight_index"] = (a - o) / (a + o).replace(0, np.nan)
+    return df
+
+
 def untransform(omega_vec: torch.Tensor) -> Dict[str, float]:
     """Converts a theta vector back to a simulator-ready parameter dict."""
     vals = omega_vec.detach().cpu().numpy().astype(float)
@@ -1071,7 +1080,8 @@ def run_inference(args, posterior):
 
             rows = [untransform(s) for s in samples]
             post_df = pd.DataFrame(rows)
-            summ = post_df.describe(
+            summ_df = add_derived_params(post_df.copy())
+            summ = summ_df.describe(
                 percentiles=[0.05, 0.5, 0.95]
             ).T[["mean", "std", "5%", "50%", "95%"]]
 
