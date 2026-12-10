@@ -14,6 +14,7 @@ PLOT_PARAMS = [
     'horizon',
     'temp',
     'aligned_weight','orthogonal_weight',
+    'weight_index',
 ]
 DISCRETE_PARAMS = {'horizon'}
 
@@ -24,6 +25,7 @@ PARAM_DISPLAY_NAMES = {
     'aligned_weight': r"$w_{aligned}$",
     'orthogonal_weight': r"$w_{orthogonal}$",
     'horizon': r"$H$",
+    'weight_index': r"$W$",
 }
 
 # Plot Colors
@@ -59,6 +61,50 @@ def grid_shape(n):
     return int(np.ceil(n / ncols)), ncols
 
 
+def weight_index(a, o):
+    """W = (w_aligned - w_orthogonal) / (w_aligned + w_orthogonal), in [-1, 1]:
+    +1 = aligned only, -1 = orthogonal only. NaN if both weights are 0."""
+    return (a - o) / (a + o).replace(0, np.nan)
+
+
+def add_weight_index(df_pivot, subjects_dir=None):
+    """Fill in each participant's posterior mean of W, in order of preference:
+      1. already in the summary CSV (newer tesbi_e2e runs summarise it per sample);
+      2. E[W] over that participant's saved joint posterior samples;
+      3. plug-in W(E[w_aligned], E[w_orthogonal]) -- an approximation, since W is
+         nonlinear and depends on the correlation between the two weights.
+    """
+    if not {'aligned_weight', 'orthogonal_weight'} <= set(df_pivot.columns):
+        return df_pivot
+    if 'weight_index' not in df_pivot.columns:
+        df_pivot['weight_index'] = np.nan
+    have = df_pivot['weight_index'].notna()
+    n_csv = int(have.sum())
+
+    n_samples = 0
+    if subjects_dir is not None and Path(subjects_dir).is_dir():
+        for i in df_pivot.index[~have]:
+            path = Path(subjects_dir) / str(df_pivot.at[i, 'pid']) / "posterior_samples.csv"
+            if not path.exists():
+                continue
+            s = pd.read_csv(path, usecols=['aligned_weight', 'orthogonal_weight'])
+            df_pivot.at[i, 'weight_index'] = weight_index(s['aligned_weight'], s['orthogonal_weight']).mean()
+            n_samples += 1
+
+    missing = df_pivot['weight_index'].isna()
+    n_plugin = int(missing.sum())
+    if n_plugin:
+        df_pivot.loc[missing, 'weight_index'] = weight_index(
+            df_pivot.loc[missing, 'aligned_weight'], df_pivot.loc[missing, 'orthogonal_weight'])
+
+    print(f"Weight index W: {n_csv} from summary CSV, {n_samples} from posterior samples, "
+          f"{n_plugin} plug-in from posterior means")
+    if n_plugin:
+        print(f"  WARNING: plug-in W(E[w]) is only an approximation to E[W] "
+              f"(no posterior samples found in {subjects_dir}).")
+    return df_pivot
+
+
 def drop_fixed_params(df, params):
     """Remove continuous params that were fixed rather than inferred"""
     keep = []
@@ -86,7 +132,7 @@ def shared_ranges(df, params):
     return ranges
 
 
-def load_and_merge_data(params_path, stats_path, params_to_keep):
+def load_and_merge_data(params_path, stats_path, params_to_keep, subjects_dir=None):
     """
     Loads and merges parameter data with behavioral stats, safely filtering for baseline.
     """
@@ -124,6 +170,7 @@ def load_and_merge_data(params_path, stats_path, params_to_keep):
 
     df_pivot = df_pivot.reset_index()
     df_pivot.columns.name = None
+    add_weight_index(df_pivot, subjects_dir)
     
     # 2. Load Stats
     df_stats = pd.read_csv(stats_path)
@@ -146,20 +193,23 @@ def load_and_merge_data(params_path, stats_path, params_to_keep):
 
 
 def plot_discrete_distribution(ax, data, param, show_ylabel):
-    cats = list(range(int(data.min()), int(data.max()) + 1))
+    # Only the values that actually occur, placed at evenly spaced positions
+    # so e.g. {0, 3} doesn't leave empty slots for 1 and 2.
+    cats = sorted(int(v) for v in data.unique())
+    pos = np.arange(len(cats))
     props = data.value_counts(normalize=True)
     heights = [float(props.get(c, 0.0)) for c in cats]
     top = cats[int(np.argmax(heights))]
 
     colors = [COLOR_MODE if c == top else FILL_COLOR for c in cats]
-    ax.bar(cats, heights, color=colors, edgecolor=EDGE_COLOR, linewidth=0.5, alpha=0.75)
-    for c, h in zip(cats, heights):
-        if h > 0:
-            ax.text(c, h, f"{h:.2f}", ha='center', va='bottom', fontsize=8)
+    ax.bar(pos, heights, color=colors, edgecolor=EDGE_COLOR, linewidth=0.5, alpha=0.75)
+    for x, h in zip(pos, heights):
+        ax.text(x, h, f"{h:.2f}", ha='center', va='bottom', fontsize=8)
 
     label = PARAM_DISPLAY_NAMES.get(param, param)
     ax.set_xlabel(label, labelpad=5)
-    ax.set_xticks(cats)
+    ax.set_xticks(pos)
+    ax.set_xticklabels([str(c) for c in cats])
     ax.set_ylim(0, max(heights) * 1.15 if heights else 1)
     ax.set_ylabel("Prop. of participants" if show_ylabel else "")
 
@@ -188,6 +238,8 @@ def plot_continuous_panel(ax, data, param, xranges, show_ylabel, legend_loc='bes
     # --- Handle Bin Widths ---
     if param.startswith('q_'):
         current_bin_range = (0, 1)
+    elif param == 'weight_index':
+        current_bin_range = (-1, 1)
     elif param in xranges:
         current_bin_range = xranges[param] # Shared with its group
     else:
@@ -352,7 +404,7 @@ def main():
 
         # --- Output ---
         OUTPUT_PLOT = FIG_DIR / "fig_param_dist.png"
-        df = load_and_merge_data(PARAMS_CSV, STATS_CSV, PLOT_PARAMS)
+        df = load_and_merge_data(PARAMS_CSV, STATS_CSV, PLOT_PARAMS, subjects_dir=OUT_DIR / "subjects")
         if df is not None and not df.empty:
             plot_parameter_distributions(df, PLOT_PARAMS, OUTPUT_PLOT)
             plot_distributions_by_horizon(df, PLOT_PARAMS, FIG_DIR / "fig_param_dist_by_horizon.png")

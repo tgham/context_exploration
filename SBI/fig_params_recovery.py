@@ -262,6 +262,7 @@ if __name__ == "__main__":
         parser = argparse.ArgumentParser(description="Parameter Recovery Plotting Script")
         parser.add_argument("--n_sims", type = int, default = 20000, help = "Simulations")
         parser.add_argument("--n_samples", type = int, default = 10000, help = "BAMCP samples")
+        parser.add_argument("--free_temp", action='store_true', help = "Free temperature parameter")
         args = parser.parse_args()
 
         # --- Directory Setup ---
@@ -269,7 +270,7 @@ if __name__ == "__main__":
         PROJECT_ROOT = CURRENT_DIR.parent
 
         DATA_DIR = PROJECT_ROOT / "data"
-        OUT_DIR = PROJECT_ROOT / f"outputs/{args.n_sims}_sims_{args.n_samples}_samples"
+        OUT_DIR = PROJECT_ROOT / f"outputs/{args.n_sims}_sims_{args.n_samples}_samples{['','_freetemp'][args.free_temp]}"
 
         # Ensure output directory exists
         FIG_DIR = OUT_DIR / "figs"
