@@ -1033,6 +1033,9 @@ def load_data(path, ppc = False):
         df_all.loc[df_all['pid'] == pid, 'orthogonal_path_orthogonal_arm_CE_vals'] = agent.orthogonal_path_orthogonal_arm_CE_vals[:,:,:].flatten()
         df_all.loc[df_all['pid'] == pid, 'aligned_arm_CE_vals_diff'] = agent.aligned_arm_CE_vals_diff[:,:,:].flatten()
         df_all.loc[df_all['pid'] == pid, 'orthogonal_arm_CE_vals_diff'] = agent.orthogonal_arm_CE_vals_diff[:,:,:].flatten()
+        df_all.loc[df_all['pid'] == pid, 'aligned_path_CE_vals'] = agent.aligned_path_CE_vals[:,:,:].flatten()
+        df_all.loc[df_all['pid'] == pid, 'orthogonal_path_CE_vals'] = agent.orthogonal_path_CE_vals[:,:,:].flatten()
+        df_all.loc[df_all['pid'] == pid, 'path_CE_vals_diff'] = agent.path_CE_vals_diff[:,:,:].flatten()
         
         df_all.loc[df_all['pid'] == pid, 'aligned_path_actual_failures'] = agent.aligned_path_actual_failures[:,:,:].flatten()
         df_all.loc[df_all['pid'] == pid, 'aligned_path_actual_successes'] = agent.aligned_path_actual_successes[:,:,:].flatten()
