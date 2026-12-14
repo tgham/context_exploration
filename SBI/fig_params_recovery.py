@@ -29,19 +29,20 @@ PARAM_DISPLAY_NAMES = {
 }
 
 # Plot Settings
-PANEL_SIZE = 2.6 
+PANEL_SIZE = 3.4
+MAX_FIG_W = 12.0
 MAX_POINTS = 2000
 
 # ==========================================
 # 2. PLOS STYLING SETUP
 # ==========================================
-plt.rcParams['font.family'] = 'sans-serif'
-plt.rcParams['font.sans-serif'] = ['Arial', 'Helvetica', 'DejaVu Sans']
+import plot_style  # sets notebook-matching rcParams (Arial, sizes, ...)
 
 STYLE = {
-    "label_fontsize": 10,
-    "title_fontsize": 11,
-    "tick_fontsize": 9,
+    "label_fontsize": plot_style.LABEL_FONTSIZE,
+    "title_fontsize": plot_style.TITLE_FONTSIZE,
+    "tick_fontsize": plot_style.TICK_FONTSIZE,
+    "annot_fontsize": plot_style.ANNOT_FONTSIZE,
     "panel_label_size": 12,
     
     "scatter_color": "#2F2F2F", # Dark Charcoal
@@ -131,7 +132,7 @@ def plot_discrete_recovery(ax, df, param):
             frac = cm_norm[r, c]
             ax.text(c, r, f"{frac:.2f}\n({int(cm[r, c])})",
                     ha='center', va='center',
-                    fontsize=STYLE['tick_fontsize'] - 1,
+                    fontsize=STYLE['annot_fontsize'],
                     color='white' if frac > 0.5 else STYLE['scatter_color'])
 
     display_name = PARAM_DISPLAY_NAMES.get(param, param)
@@ -139,7 +140,7 @@ def plot_discrete_recovery(ax, df, param):
     ax.set_yticks(range(K)); ax.set_yticklabels(cats)
     ax.set_xlabel(f"Recovered {display_name} (mode)", fontsize=STYLE['label_fontsize'])
     ax.set_ylabel(f"True {display_name}", fontsize=STYLE['label_fontsize'])
-    ax.set_title(f"acc = {acc:.3f}", fontsize=STYLE['tick_fontsize'])
+    ax.set_title(f"acc = {acc:.3f}", fontsize=STYLE['title_fontsize'])
     ax.tick_params(axis='both', which='major', labelsize=STYLE['tick_fontsize'])
 
     print(f"Parameter: {param:15s} | modal accuracy = {acc:.3f}")
@@ -151,7 +152,7 @@ def plot_recovery_grid(df, params, output_path):
 
     # Calculate figure size: PLOS width is ~7.5 inches.
     fig, axes = plt.subplots(n_rows, n_cols,
-                             figsize=(min(7.5, PANEL_SIZE * n_cols), n_rows * PANEL_SIZE),
+                             figsize=(min(MAX_FIG_W, PANEL_SIZE * n_cols), n_rows * PANEL_SIZE),
                              dpi=300, squeeze=False)
     axes = axes.flatten()
 
@@ -223,7 +224,7 @@ def plot_recovery_grid(df, params, output_path):
 
         # 6. Annotation (Stats)
         stats_text = f"$r = {r_val:.3f}$\n$RMSE = {rmse_val:.3f}$"
-        at = AnchoredText(stats_text, prop=dict(size=STYLE['tick_fontsize']), 
+        at = AnchoredText(stats_text, prop=dict(size=STYLE['annot_fontsize']), 
                           frameon=False, loc='upper left')
         ax.add_artist(at)
 

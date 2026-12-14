@@ -5,7 +5,6 @@ import numpy as np
 import pandas as pd
 import seaborn as sns
 import matplotlib.pyplot as plt
-from matplotlib.lines import Line2D
 import traceback
 
 # --- Configuration ---
@@ -40,26 +39,15 @@ BINS = 40
 # Params whose panels share an x-range (and bin edges)
 SHARED_XLIM_GROUPS = [('aligned_weight', 'orthogonal_weight')]
 
-# Per-panel size (inches)
-PANEL_W, PANEL_H, MAX_FIG_W = 2.5, 2.0, 7.5
+# Params drawn together on the bottom row of the main figure; the rest go on top
+BOTTOM_ROW_PARAMS = ['aligned_weight', 'orthogonal_weight', 'weight_index']
 
-# PLOS CB Style Settings
-plt.rcParams['font.family'] = 'sans-serif'
-plt.rcParams['font.sans-serif'] = ['Arial', 'Helvetica', 'DejaVu Sans']
-plt.rcParams['font.size'] = 10         
-plt.rcParams['axes.labelsize'] = 10    
-plt.rcParams['xtick.labelsize'] = 9   
-plt.rcParams['ytick.labelsize'] = 9
-plt.rcParams['legend.fontsize'] = 8    
+# Per-panel size (inches)
+PANEL_W, PANEL_H, MAX_FIG_W = 3.4, 2.8, 12.0
+
+import plot_style  # noqa: F401  (sets notebook-matching rcParams)
 
 # --- Core Functions ---
-
-def grid_shape(n):
-    if n <= 3:
-        return 1, max(n, 1)
-    ncols = int(np.ceil(np.sqrt(n)))
-    return int(np.ceil(n / ncols)), ncols
-
 
 def weight_index(a, o):
     """W = (w_aligned - w_orthogonal) / (w_aligned + w_orthogonal), in [-1, 1]:
@@ -203,15 +191,14 @@ def plot_discrete_distribution(ax, data, param, show_ylabel):
 
     colors = [COLOR_MODE if c == top else FILL_COLOR for c in cats]
     ax.bar(pos, heights, color=colors, edgecolor=EDGE_COLOR, linewidth=0.5, alpha=0.75)
-    for x, h in zip(pos, heights):
-        ax.text(x, h, f"{h:.2f}", ha='center', va='bottom', fontsize=8)
 
     label = PARAM_DISPLAY_NAMES.get(param, param)
     ax.set_xlabel(label, labelpad=5)
     ax.set_xticks(pos)
     ax.set_xticklabels([str(c) for c in cats])
-    ax.set_ylim(0, max(heights) * 1.15 if heights else 1)
-    ax.set_ylabel("Prop. of participants" if show_ylabel else "")
+    ax.set_ylim(0, max(heights) * 1.05 if heights else 1)
+    # Always labelled: its y-axis (proportion) differs from the density panels.
+    ax.set_ylabel("Proportion of\nparticipants")
 
     sns.despine(ax=ax)
 
@@ -221,7 +208,7 @@ def plot_discrete_distribution(ax, data, param, show_ylabel):
     print("-" * 20)
 
 
-def plot_continuous_panel(ax, data, param, xranges, show_ylabel, legend_loc='best'):
+def plot_continuous_panel(ax, data, param, xranges, show_ylabel):
     mean_val = data.mean()
     median_val = data.median()
     mode_val = data.round(3).mode()
@@ -250,10 +237,8 @@ def plot_continuous_panel(ax, data, param, xranges, show_ylabel, legend_loc='bes
                  color=FILL_COLOR, edgecolor=EDGE_COLOR,
                  linewidth=0.3, stat="density", ax=ax, alpha=0.4)
 
-    # --- Add Vertical Lines ---
+    # --- Mean line (median/mode are printed only) ---
     ax.axvline(mean_val, color=COLOR_MEAN, linestyle='--', linewidth=1.2, zorder=5)
-    ax.axvline(median_val, color=COLOR_MEDIAN, linestyle='-', linewidth=1.2, zorder=5)
-    ax.axvline(mode_val, color=COLOR_MODE, linestyle='-.', linewidth=1.2, zorder=5)
 
     # --- Formatting ---
     ax.set_xlabel(label, labelpad=5)
@@ -261,6 +246,8 @@ def plot_continuous_panel(ax, data, param, xranges, show_ylabel, legend_loc='bes
     ## 0-1 if q_*, lapse or temp, otherwise shared range if defined
     if param.startswith('q_') or param in ['lapse', 'temp']:
         ax.set_xlim(0, 1)
+    elif param == 'weight_index':
+        ax.set_xlim(-1, 1)  # full possible range, also in per-horizon panels
     elif param in xranges:
         lo, hi = xranges[param]
         pad = 0.05 * (hi - lo) if hi > lo else 0.1
@@ -268,28 +255,30 @@ def plot_continuous_panel(ax, data, param, xranges, show_ylabel, legend_loc='bes
 
     ax.set_ylabel("Density" if show_ylabel else "")
 
-    # --- Legend ---
-    custom_lines = [
-        Line2D([0], [0], color=COLOR_MEAN, linestyle='--', lw=1.2),
-        Line2D([0], [0], color=COLOR_MEDIAN, linestyle='-', lw=1.2),
-        Line2D([0], [0], color=COLOR_MODE, linestyle='-.', lw=1.2)
-    ]
-    ax.legend(custom_lines,
-              [f'Mean: {mean_val:.2f}', f'Med: {median_val:.2f}', f'Mode: {mode_val:.2f}'],
-              frameon=False, loc=legend_loc)
-
     sns.despine(ax=ax)
 
 
 def plot_parameter_distributions(df, params, output_path):
     params = drop_fixed_params(df, params)
-    nrows, ncols = grid_shape(len(params))
     xranges = shared_ranges(df, params)
 
-    fig, axes = plt.subplots(nrows, ncols,
-                             figsize=(min(MAX_FIG_W, PANEL_W * ncols), PANEL_H * nrows),
-                             squeeze=False)
-    axes = axes.flatten()
+    # Weight params share the bottom row; everything else goes on the top row.
+    bottom = [p for p in params if p in BOTTOM_ROW_PARAMS]
+    top = [p for p in params if p not in BOTTOM_ROW_PARAMS]
+    rows = [r for r in (top, bottom) if r]
+    nrows, ncols = len(rows), max(len(r) for r in rows)
+
+    fig, axes_grid = plt.subplots(nrows, ncols,
+                                  figsize=(min(MAX_FIG_W, PANEL_W * ncols), PANEL_H * nrows),
+                                  squeeze=False)
+    # One axis per param in row order; leftover slots in a short row are hidden.
+    params = [p for r in rows for p in r]
+    axes = [axes_grid[ri, ci] for ri, r in enumerate(rows) for ci in range(len(r))]
+    used = set(map(id, axes))
+    for ax in axes_grid.flat:
+        if id(ax) not in used:
+            ax.axis('off')
+    first_in_row = {r[0] for r in rows}
 
     print("\n" + "="*40)
     print(f"PARAMETER STATISTICS  [n = {len(df)}]")
@@ -310,16 +299,12 @@ def plot_parameter_distributions(df, params, output_path):
 
         # Discrete params: bar chart of modal categories, not a density histogram.
         if param in DISCRETE_PARAMS:
-            plot_discrete_distribution(ax, data, param, show_ylabel=(i % ncols == 0))
+            plot_discrete_distribution(ax, data, param, show_ylabel=(param in first_in_row))
         else:
-            plot_continuous_panel(ax, data, param, xranges, show_ylabel=(i % ncols == 0))
-
-    # Hide any unused panels in the grid.
-    for j in range(len(params), len(axes)):
-        axes[j].axis('off')
+            plot_continuous_panel(ax, data, param, xranges, show_ylabel=(param in first_in_row))
 
     plt.tight_layout()
-    plt.subplots_adjust(wspace=0.25, hspace=0.55)
+    plt.subplots_adjust(wspace=0.4, hspace=0.55)
 
     plt.savefig(output_path, dpi=300, bbox_inches='tight')
     plt.close(fig)
@@ -348,7 +333,8 @@ def plot_distributions_by_horizon(df, params, output_path, horizon_col='horizon'
     nrows, ncols = len(horizons), len(params)
     fig, axes = plt.subplots(nrows, ncols,
                              figsize=(min(MAX_FIG_W, PANEL_W * ncols), PANEL_H * nrows),
-                             squeeze=False, sharex='col')
+                             squeeze=False,
+                             )
 
     for r, h in enumerate(horizons):
         sub = df[df[horizon_col] == h]
@@ -363,8 +349,8 @@ def plot_distributions_by_horizon(df, params, output_path, horizon_col='horizon'
                 ax.axis('off')
                 continue
             plot_continuous_panel(ax, data, param, xranges, show_ylabel=False)
-            if r < nrows - 1:
-                ax.set_xlabel("")
+            # if r < nrows - 1:
+            #     ax.set_xlabel("")
         # Row label on the left-most panel.
         axes[r, 0].set_ylabel(f"H = {h_label} (n = {len(sub)})\nDensity")
 
