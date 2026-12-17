@@ -251,7 +251,7 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, yok
 
                 ## likewise, some envs are outdated and need to be given sim_weight_map
                 if not hasattr(env, 'sim_weight_map'):
-                    env.set_sim_weights(agent.aligned_weight, agent.orthogonal_weight)
+                    env.set_sim_weights(agent.aligned_weight, agent.orthogonal_weight, agent.reward_weight, agent.cost_weight)
 
                 ## get context alignment of states
                 env.path_aligned_states, env.path_orthogonal_states, env.path_weights = env.get_alignment(env.path_states)
@@ -684,6 +684,8 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, yok
                     sim_out['lapse'].append(agent.lapse)
                     sim_out['aligned_weight'].append(agent.aligned_weight)
                     sim_out['orthogonal_weight'].append(agent.orthogonal_weight)
+                    sim_out['reward_weight'].append(agent.reward_weight)
+                    sim_out['cost_weight'].append(agent.cost_weight)
                     sim_out['horizon'].append(agent.horizon)
 
                     if agent.n_afc==3:

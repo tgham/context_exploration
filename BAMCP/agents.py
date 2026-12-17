@@ -109,6 +109,8 @@ class BAMCP(Base):
         ## task-specific params
         self.aligned_weight = task_params.get('aligned_weight', 1.0)
         self.orthogonal_weight = task_params.get('orthogonal_weight', 1.0)
+        self.reward_weight = task_params.get('reward_weight', 1.0)
+        self.cost_weight = task_params.get('cost_weight', 1.0)
 
 
     ## initialise MCTS object for tree search
@@ -237,6 +239,8 @@ class CE(BAMCP):
                          **task_params)
         self.aligned_weight = task_params.get('aligned_weight', 1.0)
         self.orthogonal_weight = task_params.get('orthogonal_weight', 1.0)
+        self.reward_weight = task_params.get('reward_weight', 1.0)
+        self.cost_weight = task_params.get('cost_weight', 1.0)
 
 
     ## act based on posterior mean grid
