@@ -127,8 +127,8 @@ PARAM_RANGES = {
     "reward_weight": (0.0, 3.0),
     "cost_weight": (0.0, 3.0),
     "horizon": (0, 
-                1,
-                2,
+                # 1,
+                # 2,
                 3
                 ),  # discrete: samples uniformly from {0, 1, 2, 3}
     }
@@ -192,8 +192,8 @@ if USE_MNPE and tuple(int(p) for p in sbi.__version__.split(".")[:2]) < (0, 26):
 # Restrict  discrete parameters to specific subsets of values
 DISCRETE_PARAM_VALUES = {
     "horizon": [0,
-                1,
-                2,
+                # 1,
+                # 2,
                 3
                 ],
 }
