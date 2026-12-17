@@ -36,15 +36,18 @@ USAGE EXAMPLES
 --- HPC FULL RUN ---
     python SBI/hpc/tesbi_e2e.py --stage all --n_sims 30000 --n_samples 10000
 
---- INFER TEMP TOO (pass --free_temp to every stage) ---
-    python SBI/hpc/tesbi_e2e.py --stage all --n_sims 30000 --n_samples 10000 --free_temp
+--- INFER TEMP TOO (pass the same --free to every stage) ---
+    python SBI/hpc/tesbi_e2e.py --stage all --n_sims 30000 --n_samples 10000 --free temp lapse arm horizon
 
 --- CHOOSE WHICH PARAMS ARE FREE (pass the same flags to every stage) ---
-Free params are grouped: temp | lapse | arm (aligned_/orthogonal_weight) | objective (reward_/cost_weight).
-Default: --free lapse arm (temp, reward_weight and cost_weight fixed). Anything not free is fixed at
-FIXED_DEFAULTS, overridable with --fix NAME=VALUE (which also fixes a single member of a free group).
-    python SBI/hpc/tesbi_e2e.py --stage all --free lapse arm objective --fix cost_weight=1
-    python SBI/hpc/tesbi_e2e.py --stage all --free lapse objective --fix aligned_weight=1.5
+Free params are grouped: temp | lapse | arm (aligned_/orthogonal_weight) | objective (reward_/cost_weight)
+| horizon. Default: --free lapse arm horizon (temp, reward_weight and cost_weight fixed). Anything not free
+is fixed at FIXED_DEFAULTS, overridable with --fix NAME=VALUE (which also fixes a single member of a free
+group). horizon has no default: if it is not free, give --fix horizon=N. When free, it is inferred over
+the --horizons values.
+    python SBI/hpc/tesbi_e2e.py --stage all --free lapse arm objective horizon --fix cost_weight=1
+    python SBI/hpc/tesbi_e2e.py --stage all --free lapse objective horizon --fix aligned_weight=1.5
+    python SBI/hpc/tesbi_e2e.py --stage all --free lapse arm --fix horizon=2
 
 --- ADD SIMS TO AN EXISTING DATASET (reuses the 30000, simulates 20000 more) ---
     python SBI/hpc/tesbi_e2e.py --stage all --n_sims 50000 --extend_from 30000 --n_samples 10000
@@ -117,7 +120,7 @@ print("-" * 60)
 
 # Parameter Ranges
 PARAM_RANGES = {
-    "temp": (0.01, 0.5),  # prior used only with --free_temp; otherwise fixed to FIXED_PARAMS["temp"]
+    "temp": (0.01, 0.5),  # prior used only when temp is in --free; otherwise fixed (FIXED_DEFAULTS / --fix)
     "lapse": (0.0, 1.0),
     "aligned_weight": (0.0, 3.0),
     "orthogonal_weight":   (0.0, 3.0),
@@ -146,8 +149,9 @@ PARAM_GROUPS = {
     "lapse": ["lapse"],
     "arm": ["aligned_weight", "orthogonal_weight"],
     "objective": ["reward_weight", "cost_weight"],
+    "horizon": ["horizon"],
 }
-DEFAULT_FREE_GROUPS = ["lapse", "arm"]
+DEFAULT_FREE_GROUPS = ["lapse", "arm", "horizon"]
 
 PARAM_ORDER = [
                "lapse",
@@ -217,6 +221,7 @@ FIXED_DEFAULTS = {
     "orthogonal_weight": 1.0,
     "reward_weight": 1.0,
     "cost_weight": 1.0,
+    "horizon": 3,
 }
 
 # Free groups and per-param fixed values chosen in main(); see set_free_params.
@@ -228,16 +233,35 @@ def is_free(name: str) -> bool:
     return name in PARAM_ORDER
 
 
+DEFAULT_HORIZONS = list(DISCRETE_PARAM_VALUES["horizon"])
+
+
+def set_horizons(horizons: List[int]) -> None:
+    """Restrict the horizon values simulated and fitted (from --horizons).
+    Call before set_free_params(), which decides whether horizon is free."""
+    lo, hi = PARAM_RANGES["horizon"][0], PARAM_RANGES["horizon"][-1]
+    horizons = sorted(set(int(h) for h in horizons))
+    bad = [h for h in horizons if not lo <= h <= hi]
+    if bad:
+        raise ValueError(f"--horizons values {bad} are outside the allowed range [{lo}, {hi}].")
+    DISCRETE_PARAM_VALUES["horizon"] = horizons
+
+
 def set_free_params(groups: List[str], fixed: Optional[Dict[str, float]] = None) -> None:
     """Choose which params are inferred. A param is free if its group is in `groups`
     and it is not named in `fixed`; every other model param is fixed at
     `fixed[name]` if given, otherwise FIXED_DEFAULTS[name].
 
+    Horizon: when free, it is inferred over the --horizons values (a single value
+    fixes it, as there is nothing to infer). When not free, it is fixed at
+    --fix horizon=N, or at the single --horizons value.
+
     PARAM_ORDER is rebuilt in place in canonical order (continuous before discrete,
-    as MNPE requires). Free params are removed from FIXED_PARAMS: FIXED_PARAMS is
-    merged on top of the sampled params (untransform, PPC) and would otherwise
-    overwrite the sampled value. Call before set_horizons()."""
-    global FREE_GROUPS, FIX_OVERRIDES
+    as MNPE requires); inference uses MNPE only if a discrete param is free. Free
+    params are removed from FIXED_PARAMS: FIXED_PARAMS is merged on top of the
+    sampled params (untransform, PPC) and would otherwise overwrite the sampled
+    value. Call after set_horizons()."""
+    global FREE_GROUPS, FIX_OVERRIDES, USE_MNPE
     fixed = dict(fixed or {})
     unknown_groups = [g for g in groups if g not in PARAM_GROUPS]
     if unknown_groups:
@@ -249,12 +273,31 @@ def set_free_params(groups: List[str], fixed: Optional[Dict[str, float]] = None)
     FIX_OVERRIDES = fixed
 
     free = {p for g in FREE_GROUPS for p in PARAM_GROUPS[g]} - set(fixed)
-    PARAM_ORDER[:] = [p for p in CANONICAL_ORDER if p in free or p in DISCRETE_PARAMS]
-    for p in FIXED_DEFAULTS:
+
+    ## horizon: a single allowed value leaves nothing to infer
+    horizons = DISCRETE_PARAM_VALUES["horizon"]
+    if "horizon" in free and len(horizons) == 1:
+        free.discard("horizon")
+    if "horizon" not in free and "horizon" not in fixed:
+        if len(horizons) != 1:
+            raise ValueError(
+                "horizon is not free, so give its value with --fix horizon=N "
+                f"(or a single --horizons value); --horizons is {horizons}.")
+        fixed["horizon"] = horizons[0]
+    if "horizon" in fixed:
+        h = fixed["horizon"]
+        if h != int(h) or not PARAM_RANGES["horizon"][0] <= h <= PARAM_RANGES["horizon"][-1]:
+            raise ValueError(f"--fix horizon={h} must be an integer in "
+                             f"[{PARAM_RANGES['horizon'][0]}, {PARAM_RANGES['horizon'][-1]}].")
+
+    PARAM_ORDER[:] = [p for p in CANONICAL_ORDER if p in free]
+    for p, default in FIXED_DEFAULTS.items():
         if p in free:
             FIXED_PARAMS.pop(p, None)
         else:
-            FIXED_PARAMS[p] = float(fixed.get(p, FIXED_DEFAULTS[p]))
+            v = fixed.get(p, default)
+            FIXED_PARAMS[p] = int(v) if p in DISCRETE_PARAMS else float(v)
+    USE_MNPE = len(discrete_param_names()) > 0
 
     ## cell value = outcome * arm_weight * valence_weight, so with all four weights free the
     ## overall scale is unidentifiable (arm x k, valence x 1/k gives identical behaviour)
@@ -263,7 +306,6 @@ def set_free_params(groups: List[str], fixed: Optional[Dict[str, float]] = None)
         warnings.warn(
             "All of aligned/orthogonal/reward/cost weights are free: their product is only identified "
             "up to a scale factor. Consider fixing one, e.g. --fix cost_weight=1.")
-
 
 
 def _parse_fix(items: List[str]) -> Dict[str, float]:
@@ -275,27 +317,6 @@ def _parse_fix(items: List[str]) -> Dict[str, float]:
             raise ValueError(f"--fix expects NAME=VALUE, got {item!r}.")
         out[name.strip()] = float(value)
     return out
-
-
-DEFAULT_HORIZONS = list(DISCRETE_PARAM_VALUES["horizon"])
-
-
-def set_horizons(horizons: List[int]) -> None:
-    """Restrict the horizon values simulated and fitted (from --horizons).
-    With a single value there is nothing to infer: horizon is moved from
-    PARAM_ORDER into FIXED_PARAMS and inference falls back to SNPE."""
-    global USE_MNPE
-    lo, hi = PARAM_RANGES["horizon"][0], PARAM_RANGES["horizon"][-1]
-    horizons = sorted(set(int(h) for h in horizons))
-    bad = [h for h in horizons if not lo <= h <= hi]
-    if bad:
-        raise ValueError(f"--horizons values {bad} are outside the allowed range [{lo}, {hi}].")
-    DISCRETE_PARAM_VALUES["horizon"] = horizons
-    if len(horizons) == 1:
-        if "horizon" in PARAM_ORDER:
-            PARAM_ORDER.remove("horizon")
-        FIXED_PARAMS["horizon"] = horizons[0]
-    USE_MNPE = len(discrete_param_names()) > 0
 
 # Experiment Structure (expt 3: 32 cities × 1 day × 4 trials = 128 binary choices)
 HYPERPARAMS = {
@@ -1288,7 +1309,7 @@ def run_ppc(args):
         env_id = _env_id_for_pid(id_mapping, pid)
         samples = pd.read_csv(samples_path)
         mismatch = [k for k in FIXED_DEFAULTS
-                    if k in samples.columns and (samples[k].nunique() > 1) != is_free(k)]
+                    if k not in DISCRETE_PARAMS and k in samples.columns and (samples[k].nunique() > 1) != is_free(k)]
         if mismatch:
             raise RuntimeError(
                 f"{samples_path} disagrees with the current --free/--fix setup on {mismatch} "
@@ -1344,8 +1365,6 @@ def main():
     parser.add_argument("--fix", nargs="+", default=[], metavar="NAME=VALUE",
                         help="Fix individual params at a value, e.g. --fix cost_weight=1 temp=0.1. "
                              "Also fixes a single member of a group freed with --free.")
-    parser.add_argument("--free_temp", action="store_true",
-                        help="Shorthand for adding 'temp' to --free.")
     parser.add_argument("--horizons", type=int, nargs="+", default=DEFAULT_HORIZONS,
                         help="Horizon values to simulate and fit, e.g. --horizons 0 2 (default: all). "
                              "A single value fixes horizon instead of inferring it. Pass it to every stage.")
@@ -1374,8 +1393,8 @@ def main():
     global RUN_DIR, DATA_PATH, COLUMNS_PATH, OMEGA_PATH
     global POSTF_PATH, RECOVERY_CSV, POST_SUMMARY_CSV
     FIXED_PARAMS["n_samples"] = args.n_samples
-    set_free_params(args.free + (["temp"] if args.free_temp else []), _parse_fix(args.fix))
     set_horizons(args.horizons)
+    set_free_params(args.free, _parse_fix(args.fix))
     RUN_DIR = ART_DIR / (args.run_dir or _run_dir_name(args.n_sims, args.n_samples))
     RUN_DIR.mkdir(parents=True, exist_ok=True)
     DATA_PATH = RUN_DIR / "sim_data.npy"
