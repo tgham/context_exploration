@@ -1044,9 +1044,25 @@ def _features_matrix(raw_list: List[np.ndarray]) -> torch.Tensor:
     return torch.tensor(X, dtype=torch.float32)
 
 
+def describe_params() -> str:
+    """Summary of free params (with their priors) and fixed params (with their values)."""
+    lines = ["  [Params] Free:"]
+    for k in PARAM_ORDER:
+        prior = f"{{{', '.join(map(str, discrete_values(k)))}}}" if k in DISCRETE_PARAMS \
+            else f"U({PARAM_RANGES[k][0]}, {PARAM_RANGES[k][1]})"
+        lines.append(f"    {k:<18} ~ {prior}")
+    lines.append("  [Params] Fixed:")
+    for k in FIXED_DEFAULTS:
+        if k not in PARAM_ORDER:
+            lines.append(f"    {k:<18} = {FIXED_PARAMS[k]}")
+    lines.append(f"  [Params] Trainer: {'MNPE' if USE_MNPE else 'SNPE'}")
+    return "\n".join(lines)
+
+
 def run_simulate(args, prior):
     """Stage 1: draw omegas, run BAMCP, cache the raw per-trial features."""
     print(f"\n [Simulate] Simulating {args.n_sims} (omega, choices) pairs...")
+    print(describe_params())
     _maybe_extend(args, prior, force=args.resim)
     omegas = sample_prior(prior, (args.n_sims,))
     _simulate_or_load(
