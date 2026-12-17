@@ -23,8 +23,8 @@ PARAM_DISPLAY_NAMES = {
     'lapse': r"$\lambda$",
     'aligned_weight': r"$w_{aligned}$",
     'orthogonal_weight': r"$w_{orthogonal}$",
-    'horizon': r"$H$",
-    'weight_index': r"$W$",
+    'horizon': r"$D$",
+    'weight_index': r"$W = \dfrac{w_{aligned} - w_{orthogonal}}{w_{aligned} + w_{orthogonal}}$",
 }
 
 # Plot Colors
@@ -340,7 +340,7 @@ def plot_distributions_by_horizon(df, params, output_path, horizon_col='horizon'
         sub = df[df[horizon_col] == h]
         h_label = int(h) if float(h).is_integer() else h
         print("\n" + "="*40)
-        print(f"PARAMETER STATISTICS (H = {h_label})  [n = {len(sub)}]")
+        print(f"PARAMETER STATISTICS (d = {h_label})  [n = {len(sub)}]")
         print("="*40)
         for c, param in enumerate(params):
             ax = axes[r, c]
@@ -352,7 +352,7 @@ def plot_distributions_by_horizon(df, params, output_path, horizon_col='horizon'
             # if r < nrows - 1:
             #     ax.set_xlabel("")
         # Row label on the left-most panel.
-        axes[r, 0].set_ylabel(f"H = {h_label} (n = {len(sub)})\nDensity")
+        axes[r, 0].set_ylabel(f"D = {h_label} (n = {len(sub)})\nDensity")
 
     plt.tight_layout()
     plt.subplots_adjust(wspace=0.25, hspace=0.35)

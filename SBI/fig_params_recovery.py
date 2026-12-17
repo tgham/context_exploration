@@ -25,7 +25,7 @@ PARAM_DISPLAY_NAMES = {
     'lapse': r"$\lambda$",
     'aligned_weight': r"$w_{aligned}$",
     'orthogonal_weight': r"$w_{orthogonal}$",
-    'horizon': r"$H$",
+    'horizon': r"$D$",
 }
 
 # Plot Settings
@@ -138,7 +138,7 @@ def plot_discrete_recovery(ax, df, param):
     display_name = PARAM_DISPLAY_NAMES.get(param, param)
     ax.set_xticks(range(K)); ax.set_xticklabels(cats)
     ax.set_yticks(range(K)); ax.set_yticklabels(cats)
-    ax.set_xlabel(f"Recovered {display_name} (mode)", fontsize=STYLE['label_fontsize'])
+    ax.set_xlabel(f"Recovered {display_name}", fontsize=STYLE['label_fontsize'])
     ax.set_ylabel(f"True {display_name}", fontsize=STYLE['label_fontsize'])
     ax.set_title(f"acc = {acc:.3f}", fontsize=STYLE['title_fontsize'])
     ax.tick_params(axis='both', which='major', labelsize=STYLE['tick_fontsize'])
