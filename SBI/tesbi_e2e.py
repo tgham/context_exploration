@@ -36,8 +36,15 @@ USAGE EXAMPLES
 --- HPC FULL RUN ---
     python SBI/hpc/tesbi_e2e.py --stage all --n_sims 30000 --n_samples 10000
 
---- INFER TEMP TOO (pass --free_temp to every stage; outputs go to *_freetemp) ---
+--- INFER TEMP TOO (pass --free_temp to every stage) ---
     python SBI/hpc/tesbi_e2e.py --stage all --n_sims 30000 --n_samples 10000 --free_temp
+
+--- CHOOSE WHICH PARAMS ARE FREE (pass the same flags to every stage) ---
+Free params are grouped: temp | lapse | arm (aligned_/orthogonal_weight) | objective (reward_/cost_weight).
+Default: --free lapse arm (temp, reward_weight and cost_weight fixed). Anything not free is fixed at
+FIXED_DEFAULTS, overridable with --fix NAME=VALUE (which also fixes a single member of a free group).
+    python SBI/hpc/tesbi_e2e.py --stage all --free lapse arm objective --fix cost_weight=1
+    python SBI/hpc/tesbi_e2e.py --stage all --free lapse objective --fix aligned_weight=1.5
 
 --- ADD SIMS TO AN EXISTING DATASET (reuses the 30000, simulates 20000 more) ---
     python SBI/hpc/tesbi_e2e.py --stage all --n_sims 50000 --extend_from 30000 --n_samples 10000
@@ -114,6 +121,8 @@ PARAM_RANGES = {
     "lapse": (0.0, 1.0),
     "aligned_weight": (0.0, 3.0),
     "orthogonal_weight":   (0.0, 3.0),
+    "reward_weight": (0.0, 3.0),
+    "cost_weight": (0.0, 3.0),
     "horizon": (0, 
                 1,
                 2,
@@ -121,7 +130,25 @@ PARAM_RANGES = {
                 ),  # discrete: samples uniformly from {0, 1, 2, 3}
     }
 
-# --free_temp prepends temp param at startup, otherwise it stays fixed at FIXED_PARAMS["temp"].
+# Every param the pipeline knows about, in canonical order (continuous first, discrete last).
+# PARAM_ORDER is rebuilt from this by set_free_params() in main(); the initial value
+# below is the default free set.
+CANONICAL_ORDER = [
+    "temp", "lapse",
+    "aligned_weight", "orthogonal_weight",
+    "reward_weight", "cost_weight",
+    "horizon",
+]
+
+# Groups of params that are freed/fixed together with --free.
+PARAM_GROUPS = {
+    "temp": ["temp"],
+    "lapse": ["lapse"],
+    "arm": ["aligned_weight", "orthogonal_weight"],
+    "objective": ["reward_weight", "cost_weight"],
+}
+DEFAULT_FREE_GROUPS = ["lapse", "arm"]
+
 PARAM_ORDER = [
                "lapse",
                 "aligned_weight",
@@ -180,23 +207,74 @@ FIXED_PARAMS = {
     "n_samples": 10000,
     "exploration_constant": 3,
     "discount_factor":   0.9,
-    "temp": 0.2,  # used unless --free_temp
     }
 
-# True when temp is inferred rather than fixed; set from --free_temp in main().
-TEMP_IS_FREE = False
+# Values used for any model param (in PARAM_GROUPS) that is not free; override with --fix.
+FIXED_DEFAULTS = {
+    "temp": 0.2,
+    "lapse": 0.0,
+    "aligned_weight": 1.0,
+    "orthogonal_weight": 1.0,
+    "reward_weight": 1.0,
+    "cost_weight": 1.0,
+}
+
+# Free groups and per-param fixed values chosen in main(); see set_free_params.
+FREE_GROUPS: List[str] = list(DEFAULT_FREE_GROUPS)
+FIX_OVERRIDES: Dict[str, float] = {}
+
+## param-group-specific helpers
+def is_free(name: str) -> bool:
+    return name in PARAM_ORDER
 
 
-def set_free_temp(free: bool) -> None:
-    """Make temp a free (inferred) param or keep it fixed. When free, temp is
-    prepended to PARAM_ORDER (continuous params must precede the discrete ones)
-    and dropped from FIXED_PARAMS: FIXED_PARAMS is merged on top of the sampled
-    params (untransform, PPC) and would otherwise overwrite the sampled value."""
-    global TEMP_IS_FREE
-    TEMP_IS_FREE = free
-    if free and "temp" not in PARAM_ORDER:
-        PARAM_ORDER.insert(0, "temp")
-        FIXED_PARAMS.pop("temp", None)
+def set_free_params(groups: List[str], fixed: Optional[Dict[str, float]] = None) -> None:
+    """Choose which params are inferred. A param is free if its group is in `groups`
+    and it is not named in `fixed`; every other model param is fixed at
+    `fixed[name]` if given, otherwise FIXED_DEFAULTS[name].
+
+    PARAM_ORDER is rebuilt in place in canonical order (continuous before discrete,
+    as MNPE requires). Free params are removed from FIXED_PARAMS: FIXED_PARAMS is
+    merged on top of the sampled params (untransform, PPC) and would otherwise
+    overwrite the sampled value. Call before set_horizons()."""
+    global FREE_GROUPS, FIX_OVERRIDES
+    fixed = dict(fixed or {})
+    unknown_groups = [g for g in groups if g not in PARAM_GROUPS]
+    if unknown_groups:
+        raise ValueError(f"Unknown --free groups {unknown_groups}; choose from {list(PARAM_GROUPS)}.")
+    unknown_fixed = [k for k in fixed if k not in FIXED_DEFAULTS]
+    if unknown_fixed:
+        raise ValueError(f"Unknown --fix params {unknown_fixed}; choose from {list(FIXED_DEFAULTS)}.")
+    FREE_GROUPS = sorted(set(groups), key=list(PARAM_GROUPS).index)
+    FIX_OVERRIDES = fixed
+
+    free = {p for g in FREE_GROUPS for p in PARAM_GROUPS[g]} - set(fixed)
+    PARAM_ORDER[:] = [p for p in CANONICAL_ORDER if p in free or p in DISCRETE_PARAMS]
+    for p in FIXED_DEFAULTS:
+        if p in free:
+            FIXED_PARAMS.pop(p, None)
+        else:
+            FIXED_PARAMS[p] = float(fixed.get(p, FIXED_DEFAULTS[p]))
+
+    ## cell value = outcome * arm_weight * valence_weight, so with all four weights free the
+    ## overall scale is unidentifiable (arm x k, valence x 1/k gives identical behaviour)
+    weights = PARAM_GROUPS["arm"] + PARAM_GROUPS["objective"]
+    if all(p in free for p in weights):
+        warnings.warn(
+            "All of aligned/orthogonal/reward/cost weights are free: their product is only identified "
+            "up to a scale factor. Consider fixing one, e.g. --fix cost_weight=1.")
+
+
+
+def _parse_fix(items: List[str]) -> Dict[str, float]:
+    """Parse --fix NAME=VALUE pairs."""
+    out = {}
+    for item in items:
+        name, sep, value = item.partition("=")
+        if not sep:
+            raise ValueError(f"--fix expects NAME=VALUE, got {item!r}.")
+        out[name.strip()] = float(value)
+    return out
 
 
 DEFAULT_HORIZONS = list(DISCRETE_PARAM_VALUES["horizon"])
@@ -307,6 +385,24 @@ def _to_trial_column(values) -> Optional[np.ndarray]:
     return arr
 
 
+def make_agent(params: Dict[str, float]) -> BAMCP:
+    """BAMCP agent for a full (free + fixed) parameter dict."""
+    return BAMCP(
+        mcts_class=MonteCarloTreeSearch_AFC,
+        run_fn=run_grid,
+        temp=params["temp"],
+        lapse=params["lapse"],
+        horizon=params["horizon"],
+        exploration_constant=params["exploration_constant"],
+        discount_factor=params["discount_factor"],
+        n_samples=params["n_samples"],
+        aligned_weight=params["aligned_weight"],
+        orthogonal_weight=params["orthogonal_weight"],
+        reward_weight=params["reward_weight"],
+        cost_weight=params["cost_weight"],
+    )
+
+
 def simulate_data(params: Dict[str, float], envs: Dict, seed: Optional[int] = None) -> Tuple[np.ndarray, List[str]]:
     """
     Runs the BAMCP simulator for a single parameter set on the given envs.
@@ -320,18 +416,7 @@ def simulate_data(params: Dict[str, float], envs: Dict, seed: Optional[int] = No
         random.seed(seed)
         torch.manual_seed(seed)
 
-    bamcp = BAMCP(
-        mcts_class=MonteCarloTreeSearch_AFC,
-        run_fn=run_grid,
-        temp=params["temp"],
-        lapse=params["lapse"],
-        horizon=params["horizon"],
-        exploration_constant=params["exploration_constant"],
-        discount_factor=params["discount_factor"],
-        n_samples=params["n_samples"],
-        aligned_weight=params["aligned_weight"],
-        orthogonal_weight=params["orthogonal_weight"],
-    )
+    bamcp = make_agent(params)
 
     sim_out = bamcp.run(
         HYPERPARAMS,
@@ -457,6 +542,19 @@ def sample_prior(prior: MixedPrior, shape) -> torch.Tensor:
     """Draw omegas from the prior (takes a shape tuple, e.g. ``(n,)``).
     Returns a CPU tensor."""
     return prior.sample(shape).cpu()
+
+
+def add_derived_params(df: pd.DataFrame) -> pd.DataFrame:
+    """Adds weight index W = (w_aligned - w_orthogonal) / (w_aligned + w_orthogonal)
+    and valence index V = (w_reward - w_cost) / (w_reward + w_cost) per row (one row
+    per joint posterior sample). Each in [-1, 1]; NaN if both weights are 0."""
+    if {"aligned_weight", "orthogonal_weight"} <= set(df.columns):
+        a, o = df["aligned_weight"], df["orthogonal_weight"]
+        df["weight_index"] = (a - o) / (a + o).replace(0, np.nan)
+    if {"reward_weight", "cost_weight"} <= set(df.columns):
+        r, c = df["reward_weight"], df["cost_weight"]
+        df["valence_index"] = (r - c) / (r + c).replace(0, np.nan)
+    return df
 
 
 def untransform(omega_vec: torch.Tensor) -> Dict[str, float]:
@@ -674,7 +772,7 @@ def worker_simulate(i, params, env_id, seed_offset=0):
     Returns (raw, fields): the per-trial raw matrix and its column names.
     Called by joblib Parallel — must be a top-level function. `params` is the
     full simulator dict, built in the parent with untransform(), so CLI settings
-    applied in main() (--free_temp, --n_samples) reach the workers.
+    applied in main() (--free/--fix, --n_samples) reach the workers.
     """
     envs = _load_env_objects_cached(int(env_id))
     return simulate_data(params, envs, seed=seed_offset + i)
@@ -723,6 +821,13 @@ def _comparable_cfg(cfg: Optional[Dict]) -> Optional[Dict]:
     order = cfg.get("param_order", [])
     cfg["param_ranges"] = {k: v for k, v in cfg.get("param_ranges", {}).items()
                            if k in order and k not in DISCRETE_PARAMS}
+    # Datasets simulated before reward/cost weights existed behave as if they were
+    # fixed at 1.0, so a fixed 1.0 compares equal to the key being absent.
+    fixed = dict(cfg.get("fixed_params", {}))
+    for k in PARAM_GROUPS["objective"]:
+        if fixed.get(k) == 1.0:
+            fixed.pop(k)
+    cfg["fixed_params"] = fixed
     return cfg
 
 
@@ -897,9 +1002,8 @@ def _extend_dataset(prior, n_existing: int, n_total: int, src_dir: Path) -> None
 
 
 def _run_dir_name(n_sims: int, n_samples: int) -> str:
-    """Default run dir name; a free-temp run gets a `_freetemp` suffix."""
-    name = f"{n_sims}_sims_{n_samples}_samples"
-    return f"{name}_freetemp" if TEMP_IS_FREE else name
+    """Default run dir name (the free/fixed setup is recorded in run_config.json, not the name)."""
+    return f"{n_sims}_sims_{n_samples}_samples"
 
 
 def _maybe_extend(args, prior, force: bool) -> None:
@@ -1071,7 +1175,8 @@ def run_inference(args, posterior):
 
             rows = [untransform(s) for s in samples]
             post_df = pd.DataFrame(rows)
-            summ = post_df.describe(
+            summ_df = add_derived_params(post_df.copy())
+            summ = summ_df.describe(
                 percentiles=[0.05, 0.5, 0.95]
             ).T[["mean", "std", "5%", "50%", "95%"]]
 
@@ -1115,18 +1220,7 @@ def worker_ppc(pid, env_id, params, seed, draw=0):
 
     envs = load_env_objects(env_id)
 
-    bamcp = BAMCP(
-        mcts_class=MonteCarloTreeSearch_AFC,
-        run_fn=run_grid,
-        temp=params["temp"],
-        lapse=params["lapse"],
-        horizon=params["horizon"],
-        exploration_constant=params["exploration_constant"],
-        discount_factor=params["discount_factor"],
-        n_samples=params["n_samples"],
-        aligned_weight=params["aligned_weight"],
-        orthogonal_weight=params["orthogonal_weight"],
-    )
+    bamcp = make_agent(params)
     sim_out = bamcp.run(
         HYPERPARAMS, agent_name="BAMCP", df_trials=None,
         envs=envs, yoked=False, progress=False,
@@ -1193,10 +1287,13 @@ def run_ppc(args):
             print(f"   [skip] {pid}: not in id_mapping"); continue
         env_id = _env_id_for_pid(id_mapping, pid)
         samples = pd.read_csv(samples_path)
-        if "temp" in samples.columns and (samples["temp"].nunique() > 1) != TEMP_IS_FREE:
+        mismatch = [k for k in FIXED_DEFAULTS
+                    if k in samples.columns and (samples[k].nunique() > 1) != is_free(k)]
+        if mismatch:
             raise RuntimeError(
-                f"{samples_path} was inferred with{'out' if TEMP_IS_FREE else ''} a free temp; "
-                f"re-run PPC with{'out' if TEMP_IS_FREE else ''} --free_temp."
+                f"{samples_path} disagrees with the current --free/--fix setup on {mismatch} "
+                f"(free now: {[k for k in PARAM_ORDER if k not in DISCRETE_PARAMS]}); "
+                f"re-run PPC with the flags used for inference."
             )
         param_sets = _ppc_param_sets(samples, args.ppc_draws, rng)
         for d, params in enumerate(param_sets):
@@ -1239,9 +1336,16 @@ def main():
                              "reused; only the remaining --n_sims minus this are simulated. The merged dataset "
                              "goes in this run's dir; the source is left untouched.")
 
+    parser.add_argument("--free", nargs="+", default=DEFAULT_FREE_GROUPS, choices=list(PARAM_GROUPS),
+                        help=f"Param groups to infer (default: {' '.join(DEFAULT_FREE_GROUPS)}). Groups: "
+                             + "; ".join(f"{g}={'+'.join(ps)}" for g, ps in PARAM_GROUPS.items())
+                             + ". Params not freed are fixed at FIXED_DEFAULTS (see --fix). "
+                               "Pass the same flags to every stage.")
+    parser.add_argument("--fix", nargs="+", default=[], metavar="NAME=VALUE",
+                        help="Fix individual params at a value, e.g. --fix cost_weight=1 temp=0.1. "
+                             "Also fixes a single member of a group freed with --free.")
     parser.add_argument("--free_temp", action="store_true",
-                        help="Infer temp (prior PARAM_RANGES['temp']) instead of fixing it at "
-                             "FIXED_PARAMS['temp']. Pass it to every stage of a free-temp run.")
+                        help="Shorthand for adding 'temp' to --free.")
     parser.add_argument("--horizons", type=int, nargs="+", default=DEFAULT_HORIZONS,
                         help="Horizon values to simulate and fit, e.g. --horizons 0 2 (default: all). "
                              "A single value fixes horizon instead of inferring it. Pass it to every stage.")
@@ -1270,7 +1374,7 @@ def main():
     global RUN_DIR, DATA_PATH, COLUMNS_PATH, OMEGA_PATH
     global POSTF_PATH, RECOVERY_CSV, POST_SUMMARY_CSV
     FIXED_PARAMS["n_samples"] = args.n_samples
-    set_free_temp(args.free_temp)
+    set_free_params(args.free + (["temp"] if args.free_temp else []), _parse_fix(args.fix))
     set_horizons(args.horizons)
     RUN_DIR = ART_DIR / (args.run_dir or _run_dir_name(args.n_sims, args.n_samples))
     RUN_DIR.mkdir(parents=True, exist_ok=True)
@@ -1295,7 +1399,8 @@ def main():
         "extend_from": args.extend_from,
         "n_samples": args.n_samples,
         "density": args.density,
-        "free_temp": TEMP_IS_FREE,
+        "free_groups": FREE_GROUPS,
+        "fix_overrides": FIX_OVERRIDES,
         "pipeline": "end_to_end",
     }
     with open(RUN_DIR / "run_config.json", "w") as f:
@@ -1333,7 +1438,7 @@ def main():
         if post_dim != len(PARAM_ORDER):
             raise RuntimeError(
                 f"Posterior at {POSTF_PATH} infers {post_dim} params but PARAM_ORDER has "
-                f"{len(PARAM_ORDER)} ({PARAM_ORDER}). Was it trained with a different --free_temp?"
+                f"{len(PARAM_ORDER)} ({PARAM_ORDER}). Was it trained with different --free/--fix/--horizons?"
             )
 
     # 4. Recovery validation

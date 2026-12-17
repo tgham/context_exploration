@@ -212,7 +212,9 @@ class GridSampler:
     ## map p(success) to the expected cell value in task units
     ##   rewards (success=1, failure=0): p;  costs (success=0, failure=-1): p-1;  both (success=1, failure=-1): 2p-1
     def _expected_value(self, p):
-        return p * self.success_val + (1 - p) * self.failure_val
+        vw = self.env.valence_weight
+        return (p * self.success_val * float(vw(self.success_val))
+                + (1 - p) * self.failure_val * float(vw(self.failure_val)))
 
     def posterior_mean_val(self):
 

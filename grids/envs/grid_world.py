@@ -63,7 +63,7 @@ class GridEnv(gym.Env):
     def __init__(self, N, n_trials, expt_info, beta_params=None, seed=None):
         
         ## seed
-        if seed is not None:
+        if seed is None:
             seed = np.random.randint(0, 1000)
         self.seed = seed
         np.random.seed(self.seed)
@@ -457,11 +457,19 @@ class GridEnv(gym.Env):
         cell_outcomes has shape (L,) or (S, L).
         """
         cell_outcomes = np.asarray(cell_outcomes, dtype=np.float64)
+        cell_outcomes = cell_outcomes * self.valence_weight(cell_outcomes)
         w = self.sim_weight_map[np.asarray(path_weight_idx)]
         total = cell_outcomes[..., 0] * w[0]
         for k in range(1, len(w)):
             total = total + cell_outcomes[..., k] * w[k]
         return total
+
+    def valence_weight(self, values):
+        """Weight for outcome values by valence: positive -> reward_weight, negative -> cost_weight (0 stays 0)."""
+        reward_w = getattr(self, 'reward_weight', 1.0)
+        cost_w = getattr(self, 'cost_weight', 1.0)
+        values = np.asarray(values, dtype=np.float64)
+        return np.where(values > 0, reward_w, np.where(values < 0, cost_w, 0.0))
 
     def weighted_path_values(self, t):
         """Subjective (aligned/orthogonal-weighted) value of each path on trial t, under this env's outcome grid."""
@@ -796,14 +804,22 @@ class GridEnv(gym.Env):
     ## custom functions for manually editing the env
     def set_sim(self, sim):
         self.sim = sim
-    def set_sim_weights(self, aligned_weight, orthogonal_weight):
+    def set_sim_weights(self, aligned_weight, orthogonal_weight, reward_weight=None, cost_weight=None):
         self.sim_weight_map = np.array([aligned_weight, orthogonal_weight])
+        if reward_weight is not None:
+            self.reward_weight = reward_weight
+        if cost_weight is not None:
+            self.cost_weight = cost_weight
 
     def receive_task_params(self, task_params):
         aligned_weight = task_params.get('aligned_weight', None)
         orthogonal_weight = task_params.get('orthogonal_weight', None)
         if aligned_weight is not None and orthogonal_weight is not None:
             self.set_sim_weights(aligned_weight, orthogonal_weight)
+
+        ## valence weights (default 1.0 = unweighted)
+        self.reward_weight = task_params.get('reward_weight', 1.0)
+        self.cost_weight = task_params.get('cost_weight', 1.0)
 
     ## receiving predictions from the agent
     def receive_predictions(self, outcomes):

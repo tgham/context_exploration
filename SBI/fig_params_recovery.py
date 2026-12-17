@@ -25,23 +25,24 @@ PARAM_DISPLAY_NAMES = {
     'lapse': r"$\lambda$",
     'aligned_weight': r"$w_{aligned}$",
     'orthogonal_weight': r"$w_{orthogonal}$",
-    'horizon': r"$H$",
+    'horizon': r"$D$",
 }
 
 # Plot Settings
-PANEL_SIZE = 2.6 
+PANEL_SIZE = 3.4
+MAX_FIG_W = 12.0
 MAX_POINTS = 2000
 
 # ==========================================
 # 2. PLOS STYLING SETUP
 # ==========================================
-plt.rcParams['font.family'] = 'sans-serif'
-plt.rcParams['font.sans-serif'] = ['Arial', 'Helvetica', 'DejaVu Sans']
+import plot_style  # sets notebook-matching rcParams (Arial, sizes, ...)
 
 STYLE = {
-    "label_fontsize": 10,
-    "title_fontsize": 11,
-    "tick_fontsize": 9,
+    "label_fontsize": plot_style.LABEL_FONTSIZE,
+    "title_fontsize": plot_style.TITLE_FONTSIZE,
+    "tick_fontsize": plot_style.TICK_FONTSIZE,
+    "annot_fontsize": plot_style.ANNOT_FONTSIZE,
     "panel_label_size": 12,
     
     "scatter_color": "#2F2F2F", # Dark Charcoal
@@ -108,7 +109,8 @@ def plot_discrete_recovery(ax, df, param):
 
     x = df[col_true].to_numpy(float).round().astype(int)
     y = df[col_mode].to_numpy(float).round().astype(int)
-    cats = list(range(min(x.min(), y.min()), max(x.max(), y.max()) + 1))
+    # Only the horizon values that actually occur (e.g. {0, 3} -> 2x2, not 4x4)
+    cats = sorted(int(v) for v in set(np.unique(x)) | set(np.unique(y)))
     K = len(cats)
     idx = {c: i for i, c in enumerate(cats)}
 
@@ -130,15 +132,15 @@ def plot_discrete_recovery(ax, df, param):
             frac = cm_norm[r, c]
             ax.text(c, r, f"{frac:.2f}\n({int(cm[r, c])})",
                     ha='center', va='center',
-                    fontsize=STYLE['tick_fontsize'] - 1,
+                    fontsize=STYLE['annot_fontsize'],
                     color='white' if frac > 0.5 else STYLE['scatter_color'])
 
     display_name = PARAM_DISPLAY_NAMES.get(param, param)
     ax.set_xticks(range(K)); ax.set_xticklabels(cats)
     ax.set_yticks(range(K)); ax.set_yticklabels(cats)
-    ax.set_xlabel(f"Recovered {display_name} (mode)", fontsize=STYLE['label_fontsize'])
+    ax.set_xlabel(f"Recovered {display_name}", fontsize=STYLE['label_fontsize'])
     ax.set_ylabel(f"True {display_name}", fontsize=STYLE['label_fontsize'])
-    ax.set_title(f"acc = {acc:.3f}", fontsize=STYLE['tick_fontsize'])
+    ax.set_title(f"acc = {acc:.3f}", fontsize=STYLE['title_fontsize'])
     ax.tick_params(axis='both', which='major', labelsize=STYLE['tick_fontsize'])
 
     print(f"Parameter: {param:15s} | modal accuracy = {acc:.3f}")
@@ -150,7 +152,7 @@ def plot_recovery_grid(df, params, output_path):
 
     # Calculate figure size: PLOS width is ~7.5 inches.
     fig, axes = plt.subplots(n_rows, n_cols,
-                             figsize=(min(7.5, PANEL_SIZE * n_cols), n_rows * PANEL_SIZE),
+                             figsize=(min(MAX_FIG_W, PANEL_SIZE * n_cols), n_rows * PANEL_SIZE),
                              dpi=300, squeeze=False)
     axes = axes.flatten()
 
@@ -222,7 +224,7 @@ def plot_recovery_grid(df, params, output_path):
 
         # 6. Annotation (Stats)
         stats_text = f"$r = {r_val:.3f}$\n$RMSE = {rmse_val:.3f}$"
-        at = AnchoredText(stats_text, prop=dict(size=STYLE['tick_fontsize']), 
+        at = AnchoredText(stats_text, prop=dict(size=STYLE['annot_fontsize']), 
                           frameon=False, loc='upper left')
         ax.add_artist(at)
 
@@ -259,17 +261,17 @@ def plot_recovery_grid(df, params, output_path):
 if __name__ == "__main__":
     try:
         parser = argparse.ArgumentParser(description="Parameter Recovery Plotting Script")
-        parser.add_argument("--n1_pre", type = int, default = 20000, help = "Simulations for pretraining/Round 1")
-        parser.add_argument("--n2", type = int, default = 15000, help = "Simulations for SNPE Round 2")
+        parser.add_argument("--n_sims", type = int, default = 20000, help = "Simulations")
         parser.add_argument("--n_samples", type = int, default = 10000, help = "BAMCP samples")
+        parser.add_argument("--free_temp", action='store_true', help = "Free temperature parameter")
         args = parser.parse_args()
 
         # --- Directory Setup ---
-        CURRENT_DIR = Path(__file__).resolve().parent
+        CURRENT_DIR = Path(__file__).resolve()
         PROJECT_ROOT = CURRENT_DIR.parent
 
         DATA_DIR = PROJECT_ROOT / "data"
-        OUT_DIR = PROJECT_ROOT / f"outputs/{args.n1_pre}_sims_{args.n_samples}_samples"
+        OUT_DIR = PROJECT_ROOT / f"outputs/{args.n_sims}_sims_{args.n_samples}_samples{['','_freetemp'][args.free_temp]}"
 
         # Ensure output directory exists
         FIG_DIR = OUT_DIR / "figs"

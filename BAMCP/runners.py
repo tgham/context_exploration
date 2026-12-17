@@ -164,6 +164,7 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, yok
     ## posterior mean (CE) value on the aligned and orthogonal arm of each path
     agent.aligned_arm_CE_vals = np.zeros((n_cities, n_days, n_trials, agent.n_afc))
     agent.orthogonal_arm_CE_vals = np.zeros((n_cities, n_days, n_trials, agent.n_afc))
+    agent.CE_vals = np.zeros((n_cities, n_days, n_trials, agent.n_afc))
 
     agent.aligned_arm_len = np.zeros((n_cities, n_days, n_trials, agent.n_afc))
     agent.orthogonal_arm_len = np.zeros((n_cities, n_days, n_trials, agent.n_afc))
@@ -196,6 +197,10 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, yok
     agent.aligned_path_orthogonal_arm_CE_vals = np.zeros((n_cities, n_days, n_trials))
     agent.orthogonal_path_aligned_arm_CE_vals = np.zeros((n_cities, n_days, n_trials))
     agent.orthogonal_path_orthogonal_arm_CE_vals = np.zeros((n_cities, n_days, n_trials))
+    agent.aligned_path_CE_vals = np.zeros((n_cities, n_days, n_trials))
+    agent.aligned_path_arm_CE_vals = np.zeros((n_cities, n_days, n_trials))
+    agent.orthogonal_path_CE_vals = np.zeros((n_cities, n_days, n_trials))
+    agent.orthogonal_path_arm_CE_vals = np.zeros((n_cities, n_days, n_trials))
     agent.aligned_arm_len_diff = np.zeros((n_cities, n_days, n_trials))
     agent.orthogonal_arm_len_diff = np.zeros((n_cities, n_days, n_trials))
     agent.actual_failures_diff = np.zeros((n_cities, n_days, n_trials))
@@ -211,6 +216,7 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, yok
 
     agent.aligned_arm_CE_vals_diff = np.zeros((n_cities, n_days, n_trials))
     agent.orthogonal_arm_CE_vals_diff = np.zeros((n_cities, n_days, n_trials))
+    agent.path_CE_vals_diff = np.zeros((n_cities, n_days, n_trials))
     
     agent.aligned_path_future_rel_overlap = np.zeros((n_cities, n_days, n_trials))
     agent.orthogonal_path_future_rel_overlap = np.zeros((n_cities, n_days, n_trials))
@@ -245,7 +251,7 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, yok
 
                 ## likewise, some envs are outdated and need to be given sim_weight_map
                 if not hasattr(env, 'sim_weight_map'):
-                    env.set_sim_weights(agent.aligned_weight, agent.orthogonal_weight)
+                    env.set_sim_weights(agent.aligned_weight, agent.orthogonal_weight, agent.reward_weight, agent.cost_weight)
 
                 ## get context alignment of states
                 env.path_aligned_states, env.path_orthogonal_states, env.path_weights = env.get_alignment(env.path_states)
@@ -316,6 +322,9 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, yok
                 CE_arm_vals = agent.sampler.posterior_mean_arm_vals()
                 agent.aligned_arm_CE_vals[city, day, t] = CE_arm_vals[:, 0]
                 agent.orthogonal_arm_CE_vals[city, day, t] = CE_arm_vals[:, 1]
+
+                ## sum the CE vals of the arms to get the CE value of each path
+                agent.CE_vals[city, day, t] = CE_arm_vals @ env_copy.sim_weight_map
                 assert np.allclose(CE_arm_vals @ env_copy.sim_weight_map, CE_Q_vals), 'arm-wise CE values do not sum to CE Q values\n arm vals: {}, CE Q: {}'.format(CE_arm_vals, CE_Q_vals)
 
                 ## get info on orthogonal/overlap of paths
@@ -393,6 +402,10 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, yok
                     agent.orthogonal_path_aligned_arm_CE_vals[city,day,t] = agent.aligned_arm_CE_vals[city, day, t, orthogonal_path]
                     agent.orthogonal_path_orthogonal_arm_CE_vals[city,day,t] = agent.orthogonal_arm_CE_vals[city, day, t, orthogonal_path]
 
+                    ## and whole path CE values
+                    agent.aligned_path_CE_vals[city,day,t] = agent.CE_vals[city, day, t][aligned_path]
+                    agent.orthogonal_path_CE_vals[city,day,t] = agent.CE_vals[city, day, t][orthogonal_path]
+
                     ## diffs (orthogonal - aligned)
                     agent.aligned_arm_len_diff[city,day,t] = (
                         agent.orthogonal_path_aligned_arm_len[city,day,t]
@@ -448,6 +461,10 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, yok
                         agent.orthogonal_path_orthogonal_arm_CE_vals[city,day,t]
                         - agent.aligned_path_orthogonal_arm_CE_vals[city,day,t]
                     )
+                    agent.path_CE_vals_diff[city,day,t] = (
+                        agent.orthogonal_path_CE_vals[city,day,t]
+                        - agent.aligned_path_CE_vals[city,day,t]
+                    )
 
                     ## also save future rel overlaps of each path
                     agent.aligned_path_future_rel_overlap[city, day, t] = agent.path_future_rel_overlaps[city, day, t, aligned_path]
@@ -493,8 +510,11 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, yok
                     agent.aligned_path_orthogonal_arm_CE_vals[city,day,t] = np.nan
                     agent.orthogonal_path_aligned_arm_CE_vals[city,day,t] = np.nan
                     agent.orthogonal_path_orthogonal_arm_CE_vals[city,day,t] = np.nan
+                    agent.aligned_path_CE_vals[city,day,t] = np.nan
+                    agent.orthogonal_path_CE_vals[city,day,t] = np.nan
                     agent.aligned_arm_CE_vals_diff[city,day,t] = np.nan
                     agent.orthogonal_arm_CE_vals_diff[city,day,t] = np.nan
+                    agent.path_CE_vals_diff[city,day,t] = np.nan
 
 
                 ### take ppt's action if we are extracting behavioural measures by yoking to ppt's choices
@@ -651,8 +671,11 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, yok
                     sim_out['aligned_path_orthogonal_arm_CE_vals'].append(agent.aligned_path_orthogonal_arm_CE_vals[c][d][t])
                     sim_out['orthogonal_path_aligned_arm_CE_vals'].append(agent.orthogonal_path_aligned_arm_CE_vals[c][d][t])
                     sim_out['orthogonal_path_orthogonal_arm_CE_vals'].append(agent.orthogonal_path_orthogonal_arm_CE_vals[c][d][t])
+                    sim_out['aligned_path_CE_vals'].append(agent.aligned_path_CE_vals[c][d][t])
+                    sim_out['orthogonal_path_CE_vals'].append(agent.orthogonal_path_CE_vals[c][d][t])
                     sim_out['aligned_arm_CE_vals_diff'].append(agent.aligned_arm_CE_vals_diff[c][d][t])
                     sim_out['orthogonal_arm_CE_vals_diff'].append(agent.orthogonal_arm_CE_vals_diff[c][d][t])
+                    sim_out['path_CE_vals_diff'].append(agent.path_CE_vals_diff[c][d][t])
                     
                     sim_out['aligned_path_future_rel_overlap'].append(agent.aligned_path_future_rel_overlap[c][d][t])
                     sim_out['orthogonal_path_future_rel_overlap'].append(agent.orthogonal_path_future_rel_overlap[c][d][t])
@@ -661,6 +684,8 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, yok
                     sim_out['lapse'].append(agent.lapse)
                     sim_out['aligned_weight'].append(agent.aligned_weight)
                     sim_out['orthogonal_weight'].append(agent.orthogonal_weight)
+                    sim_out['reward_weight'].append(agent.reward_weight)
+                    sim_out['cost_weight'].append(agent.cost_weight)
                     sim_out['horizon'].append(agent.horizon)
 
                     if agent.n_afc==3:
