@@ -1254,10 +1254,10 @@ def main():
 
     # Recovery args
     parser.add_argument("--K", type=int, default=500, help="Recovery test cases")
-    parser.add_argument("--num_post", type=int, default=1000, help="Posterior samples per recovery case")
+    parser.add_argument("--num_post", type=int, default=5000, help="Posterior samples per recovery case")
 
     # Inference args
-    parser.add_argument("--num_samples", type=int, default=4000, help="Posterior samples per participant")
+    parser.add_argument("--num_samples", type=int, default=5000, help="Posterior samples per participant")
 
     # PPC args
     parser.add_argument("--subjects_dir", type=str, default=None,
