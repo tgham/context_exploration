@@ -43,10 +43,10 @@ USAGE EXAMPLES
 Free params are grouped: temp | lapse | arm (aligned_/orthogonal_weight) | objective (reward_/cost_weight)
 | horizon. Default: --free lapse arm horizon (temp, reward_weight and cost_weight fixed). Anything not free
 is fixed at FIXED_DEFAULTS, overridable with --fix NAME=VALUE (which also fixes a single member of a free
-group). horizon has no default: if it is not free, give --fix horizon=N. When free, it is inferred over
-the --horizons values.
+group). When horizon is free it is inferred over the --horizons values; when fixed it defaults to 3.
     python SBI/hpc/tesbi_e2e.py --stage all --free lapse arm objective horizon --fix cost_weight=1
     python SBI/hpc/tesbi_e2e.py --stage all --free lapse objective horizon --fix aligned_weight=1.5
+    python SBI/hpc/tesbi_e2e.py --stage all --free lapse arm                  # horizon fixed at 3
     python SBI/hpc/tesbi_e2e.py --stage all --free lapse arm --fix horizon=2
 
 --- ADD SIMS TO AN EXISTING DATASET (reuses the 30000, simulates 20000 more) ---
@@ -254,7 +254,8 @@ def set_free_params(groups: List[str], fixed: Optional[Dict[str, float]] = None)
 
     Horizon: when free, it is inferred over the --horizons values (a single value
     fixes it, as there is nothing to infer). When not free, it is fixed at
-    --fix horizon=N, or at the single --horizons value.
+    --fix horizon=N, else the single --horizons value if one was given, else
+    FIXED_DEFAULTS["horizon"] (3).
 
     PARAM_ORDER is rebuilt in place in canonical order (continuous before discrete,
     as MNPE requires); inference uses MNPE only if a discrete param is free. Free
@@ -279,11 +280,7 @@ def set_free_params(groups: List[str], fixed: Optional[Dict[str, float]] = None)
     if "horizon" in free and len(horizons) == 1:
         free.discard("horizon")
     if "horizon" not in free and "horizon" not in fixed:
-        if len(horizons) != 1:
-            raise ValueError(
-                "horizon is not free, so give its value with --fix horizon=N "
-                f"(or a single --horizons value); --horizons is {horizons}.")
-        fixed["horizon"] = horizons[0]
+        fixed["horizon"] = horizons[0] if len(horizons) == 1 else FIXED_DEFAULTS["horizon"]
     if "horizon" in fixed:
         h = fixed["horizon"]
         if h != int(h) or not PARAM_RANGES["horizon"][0] <= h <= PARAM_RANGES["horizon"][-1]:
