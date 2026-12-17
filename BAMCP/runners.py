@@ -299,6 +299,20 @@ def run_grid(agent, hyperparams, agent_name='CE', df_trials=None, envs=None, yok
                 else:
                     action = np.random.choice(len(Q_vals), p=action_probs)
 
+                ## optionally force the first choice to the agent's preferred ('optimal', argmax Q)
+                ## or least-preferred ('suboptimal', argmin Q) path. p_choice/Q_vals still record the agent's own
+                ## preferences; only the realised action (and hence later beliefs) is overridden
+                force_first_choice = getattr(agent, 'force_first_choice', None)
+                if force_first_choice is not None and t == 0 and not yoked:
+                    ## rank paths by Q, breaking ties at random so optimal and suboptimal always differ
+                    Q_order = np.lexsort((np.random.rand(len(Q_vals)), Q_vals))
+                    if force_first_choice == 'optimal':
+                        action = int(Q_order[-1])
+                    elif force_first_choice == 'suboptimal':
+                        action = int(Q_order[0])
+                    else:
+                        raise ValueError("force_first_choice must be None, 'optimal' or 'suboptimal', got {}".format(force_first_choice))
+
                 agent.actions[city, day, t] = action
                 agent.Q_vals[city, day, t] = Q_vals
                 agent.p_choice[city, day, t] = action_probs
